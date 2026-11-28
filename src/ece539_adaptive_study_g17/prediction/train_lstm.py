@@ -18,7 +18,7 @@
 #
 # - Charlie Linville
 #
-# This file header was last modified 21 Nov 2026.
+# This file header was last modified 28 Nov 2026.
 """Train the error predictor on learner answer sequences."""
 
 from collections.abc import Iterable
@@ -45,15 +45,14 @@ def train_lstm(
         total_loss = 0.0
         total_weight = 0.0
         for batch in batches:
-            features, history_ids, lengths, concepts, subjects, labels, weights = batch
+            features, history_ids, lengths, concepts, labels, weights = batch
             features = features.to(device)
             history_ids = history_ids.to(device)
             concepts = concepts.to(device)
-            subjects = subjects.to(device)
             labels = labels.to(device).float()
             weights = weights.to(device)
             optimizer.zero_grad()
-            logits = model(features, history_ids, lengths, concepts, subjects)
+            logits = model(features, history_ids, lengths, concepts)
             row_loss = nn.functional.binary_cross_entropy_with_logits(
                 logits, labels, reduction="none"
             )
