@@ -103,5 +103,5 @@ instances of the question being asked, or the most recent 50 times. [1]
 
 Dataset organization and conversion (Aniketh Kancherla): see
 [TRAINING_DATA.md](docs/TRAINING_DATA.md) for EdNet downloads, shared SQLite
-storage, learner splits, and the six-feature target export with separate labels
+storage, learner splits, and the seven-field README target export with separate labels
 and safe history cutoffs.

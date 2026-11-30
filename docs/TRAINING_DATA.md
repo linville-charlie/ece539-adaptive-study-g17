@@ -2,18 +2,16 @@
 # Preparing the EdNet dataset
 
 The dataset code converts EdNet practice histories into our shared database format
-and exports training targets. It does not train the LSTM or change the app's
+and exports training targets matching the seven inputs in the README. It does not change the app's
 concept-and-facts structure.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `training/records.py` | Define a question attempt and read/write JSONL records. |
-| `training/extract_ednet.py` | Select learner CSVs from the downloaded ZIP. |
-| `training/storage.py` | Save one learner's concepts and attempts to SQLite. |
-| `training/prepare_ednet.py` | Convert CSVs, split learners, and save ID maps. |
-| `training/prepare_targets.py` | Build historical features and separate labels. |
+| `training/records.py` | Define and validate question events; read JSONL and JSON metadata. |
+| `training/prepare_ednet.py` | Read CSVs, split learners, write SQLite databases, and save ID maps. |
+| `training/prepare_targets.py` | Export the seven README inputs with separate correctness labels. |
 
 The Python files are under `src/ece539_adaptive_study_g17/`.
 Each includes Aniketh Kancherla's author tag.
@@ -21,16 +19,16 @@ Each includes Aniketh Kancherla's author tag.
 ## Run the preparation
 
 Download KT1 and Contents from the [official EdNet repository](https://github.com/riiid/ednet).
-Keep the ZIP at `data/raw/KT1.zip` and the question metadata at
-`data/raw/contents/questions.csv`. Follow EdNet's usage and attribution terms.
+Unzip KT1 using your normal archive tool. Put the learner CSV folder under
+`data/raw/` and the question metadata at `data/raw/contents/questions.csv`.
+The `--kt1-dir` option must point directly to the folder containing `u*.csv` files.
+Follow EdNet's usage and attribution terms.
 The `data/` folder is ignored by Git.
 
+The existing local sample is already extracted at `data/raw/KT1-1000/`.
 Run these commands from the project root, using a new output folder each time:
 
 ```sh
-PYTHONPATH=src .venv/bin/python -m ece539_adaptive_study_g17.training.extract_ednet \
-  --archive data/raw/KT1.zip --output-dir data/raw/KT1-1000 --count 1000 --seed 539
-
 PYTHONPATH=src .venv/bin/python -m ece539_adaptive_study_g17.training.prepare_ednet \
   --kt1-dir data/raw/KT1-1000 \
   --questions-csv data/raw/contents/questions.csv \
@@ -38,8 +36,13 @@ PYTHONPATH=src .venv/bin/python -m ece539_adaptive_study_g17.training.prepare_ed
 
 PYTHONPATH=src .venv/bin/python -m ece539_adaptive_study_g17.training.prepare_targets \
   --dataset-dir data/prepared/ednet-1000 \
-  --output-dir data/prepared/ednet-1000-targets
+  --output-dir data/prepared/ednet-1000-readme-targets
 ```
+
+To select 1,000 learners from a larger extracted folder, add `--max-learners 1000`
+and `--seed 539` to conversion. Omit the limit to convert all extracted learners.
+The archive extraction tool has been removed; dataset sampling happens during
+conversion. The original downloaded and prepared local data is preserved.
 
 For a small example, convert `examples/ednet_sample/KT1` with its adjacent
 `questions.csv`. Those files are invented examples, not actual EdNet records.
@@ -73,17 +76,34 @@ produce errors. A learner with no usable questions cannot be converted.
 The target folder contains three JSONL files, the two ID maps, and a short manifest.
 Each target row has:
 
-- `features`: the six values from the merged `Concept.get_evaluation_data()` method.
+- `features`: exactly the seven fields listed in the README, including numeric `concept_id`.
 - `label_error`: 1 for incorrect, 0 for correct, separate from the features.
 - `cold_start`: whether this concept has no available previous attempts.
 - `weight`: one divided by the question's tag count, so question weights total one.
 - Source, database, and embedding concept IDs, plus learner/interaction IDs.
 - The prediction time and `history_end_index` for finding earlier source events.
 
-The features are attempt count, average response time, accuracy, recent average
-response time, recent accuracy, and correct streak. The shared extractor uses
-`min(n, 50, floor(10 * log10(n + 1)))` recent attempts and integer average times.
-Zero-history targets stay in the dataset with the shared zero placeholders.
+The seven input fields are:
+
+```text
+concept_id, attempt_count, avg_response_time_ms, accuracy,
+recent_avg_response_time_ms, recent_accuracy, correct_streak
+```
+
+`features.concept_id` is the numeric shared database ID from `concept_map.json`.
+The top-level string `concept_id` remains the original EdNet tag for provenance;
+`embedding_concept_id` is the separate train-only vocabulary ID. If a model embeds
+IDs, use the saved vocabulary consistently rather than assuming these IDs match.
+Only the nested `features` object contains the seven requested model inputs.
+Labels, weights, learner IDs, and history references are separate training metadata.
+
+All seven fields come from `Concept.get_evaluation_data()`. The ID identifies the
+concept; the other six summarize its history. The recent window is
+`min(n, 50, floor(10 * log10(n + 1)))`, with integer average response times.
+Zero-history concepts keep their numeric ID and have six zero summary values.
+`cold_start` and `attempt_count == 0` distinguish missing history from observed
+zero accuracy. No extra previous-answer, overall-performance, or timing-gap inputs
+are exported.
 
 Only answers available **strictly before** a question's presentation can contribute
 to its features. A completion at the exact presentation time is excluded. KT1 does
@@ -96,11 +116,14 @@ availability order, then take `events[:history_end_index]`. Keep that source dat
 with the targets. Do not use a learner's final database summary for every past
 question: it would include future answers.
 
-The existing LSTM adapter still expects twelve features. This export follows the
-merged six-feature database contract; it is not a replacement tensor adapter.
-The current `make_samples()` also uses completion time as its prediction cutoff.
-Connecting these targets requires respecting their presentation-time cutoffs.
-No model code or architecture was changed here.
+## Model integration
+
+This export follows the README, not the older twelve-feature adapter in
+`prediction/lstm_data.py`. The twelve-feature exporter and tensor-loading bridge
+have been removed. No LSTM code or architecture was changed. The team still needs
+to align model input preparation with this agreed seven-field contract before
+training; these rows cannot be passed directly to the current twelve-input adapter.
+Keep the presentation-time cutoffs when building sequences.
 
 ## Local dataset
 
@@ -121,3 +144,8 @@ omit those details; question records, features, labels, and database rows are un
 `TemporaryDirectory` is a disposable working folder: on failure it is removed;
 on success the completed output is moved out first. This prevents incomplete
 results from being mistaken for a finished dataset.
+
+The current export is `ednet-1000-readme-targets` (format version 4). Older
+`ednet-1000-targets` rows contain six summary fields with a separate concept ID;
+the new export includes that numeric ID inside the seven-field `features` object.
+The source question records and per-learner databases are unchanged.

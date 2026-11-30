@@ -29,13 +29,20 @@ import argparse
 import csv
 import json
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from .records import TrainingEvent
-from .storage import FEATURE_NAMES, write_database
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from ece539_adaptive_study_g17.database.attempt import Attempt
+from ece539_adaptive_study_g17.database.concept import Concept
+from ece539_adaptive_study_g17.database.database_controller import DatabaseController
+from ece539_adaptive_study_g17.database.field import Field
+
+from .records import FEATURE_NAMES, TrainingEvent, read_json, save_json
 
 MIN_LEARNERS = 3
 
@@ -43,13 +50,7 @@ SOURCE_URL = "https://github.com/riiid/ednet"
 
 
 def load_questions(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:
-    """Read question_id/correct_answer/tags metadata into a validated lookup.
-
-    Tags are semicolon-separated source IDs and become namespaced concept strings.
-    Unknown (-1/empty) tags are retained as an empty mapping. Malformed tags,
-    invalid answer keys, duplicate IDs, or missing columns raise
-    ValueError with source location. Other content metadata is not a model feature.
-    """
+    """Read correct answers and skill tags from the question metadata."""
     questions = {}
     with path.open(encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source)
@@ -106,136 +107,109 @@ def _metadata_row(
 def read_learner(
     path: Path,
     questions: dict[str, tuple[str, tuple[str, ...]]],
-) -> list[TrainingEvent]:
-    """Convert one KT1 learner CSV, preserving distinct events and multiple tags.
-
-    timestamp is question presentation; timestamp+elapsed_time estimates completion.
-    Where solving_id exists, all answers in that bundle become available
-    together at its maximum estimated completion. This is a conservative KT1 proxy,
-    not an observed KT2 submit event. Prediction cutoffs keep presentation time.
-    Unknown question IDs/answers and invalid/negative/missing times raise ValueError.
-    A missing response_time_ms cannot be turned into zero to guess answer availability.
-    """
-    parsed_attempts = []
-    completion_by_session: dict[str, int] = {}
+) -> tuple[list[TrainingEvent], dict[str, int]]:
+    """Read a learner's events and count excluded untagged or blank answers."""
+    pending_events = []
+    completion_by_session = {}
+    excluded = {"untagged": 0, "unanswered": 0, "total": 0}
     with path.open(encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source)
-        required_columns = ("timestamp", "question_id", "user_answer", "elapsed_time")
-        actual_columns = reader.fieldnames or []
-        for column_name in required_columns:
-            if column_name not in actual_columns:
-                message = f"{path}: missing required KT1 column {column_name}"
+        for column in ("timestamp", "question_id", "user_answer", "elapsed_time"):
+            if column not in (reader.fieldnames or []):
+                message = f"{path}: missing required KT1 column {column}"
                 raise ValueError(message)
         for line_number, row in enumerate(reader, 2):
             try:
-                (
-                    presentation_timestamp_ms,
-                    response_time_ms,
-                    question_id,
-                    correct,
-                    concepts,
-                ) = _attempt_row(row, questions)
-                solving_session_id = (row.get("solving_id") or "").strip()
-                if not solving_session_id:
-                    solving_session_id = f"row-{line_number}"
-                completion_timestamp_ms = presentation_timestamp_ms + response_time_ms
-                completion_by_session[solving_session_id] = max(
-                    completion_by_session.get(
-                        solving_session_id, completion_timestamp_ms
-                    ),
-                    completion_timestamp_ms,
+                start_ms = int(row["timestamp"])
+                response_time_ms = int(row["elapsed_time"])
+                if start_ms < 0 or response_time_ms < 0:
+                    message = "timestamps and response times must be nonnegative"
+                    raise ValueError(message)  # noqa: TRY301 -- Keep CSV validation together.
+                question_id = row["question_id"].strip()
+                answer = row["user_answer"].strip().casefold()
+                if answer not in {"", "a", "b", "c", "d"}:
+                    message = "invalid submitted answer"
+                    raise ValueError(message)  # noqa: TRY301 -- Keep CSV validation together.
+                correct_answer, concept_ids = questions[question_id]
+                session_id = (row.get("solving_id") or "").strip()
+                if not session_id:
+                    session_id = f"row-{line_number}"
+                completion_ms = start_ms + response_time_ms
+                completion_by_session[session_id] = max(
+                    completion_by_session.get(session_id, completion_ms),
+                    completion_ms,
                 )
-                parsed_attempts.append(
-                    (
-                        line_number,
-                        presentation_timestamp_ms,
-                        response_time_ms,
-                        question_id,
-                        correct,
-                        concepts,
-                        solving_session_id,
-                    )
+                # Even excluded questions contribute to the bundle completion time.
+                if not concept_ids:
+                    excluded["untagged"] += 1
+                if not answer:
+                    excluded["unanswered"] += 1
+                if not concept_ids or not answer:
+                    excluded["total"] += 1
+                    continue
+                event = TrainingEvent(
+                    learner_id=f"ednet:{path.stem}",
+                    interaction_id=f"ednet:{path.stem}:row:{line_number}",
+                    question_id=f"ednet:{question_id}",
+                    concept_ids=concept_ids,
+                    timestamp_ms=completion_ms,
+                    response_time_ms=response_time_ms,
+                    correct=answer == correct_answer,
+                    prediction_timestamp_ms=start_ms,
                 )
+                pending_events.append((event, session_id))
             except (KeyError, AttributeError, TypeError, ValueError) as error:
                 message = f"{path}:{line_number}: {error}"
                 raise ValueError(message) from error
-    learner_id = f"ednet:{path.stem}"
-    # Build one source event per labeled question after bundle times are known.
     events = []
-    for parsed_attempt in parsed_attempts:
-        (
-            line_number,
-            presentation_timestamp_ms,
-            response_time_ms,
-            question_id,
-            correct,
-            concepts,
-            solving_session_id,
-        ) = parsed_attempt
-        if not concepts or correct is None:
-            continue
-        event = TrainingEvent(
-            learner_id=learner_id,
-            interaction_id=f"{learner_id}:row:{line_number}",
-            question_id=f"ednet:{question_id}",
-            concept_ids=concepts,
-            timestamp_ms=completion_by_session[solving_session_id],
-            response_time_ms=response_time_ms,
-            correct=correct,
-            prediction_timestamp_ms=presentation_timestamp_ms,
-        )
-        events.append(event)
-    return sorted(events, key=lambda event: event.timestamp_ms)
+    for event, session_id in pending_events:
+        # replace makes a copy with the final availability time for its bundle.
+        events.append(replace(event, timestamp_ms=completion_by_session[session_id]))
+    events.sort(key=lambda event: event.timestamp_ms)
+    return events, excluded
 
 
-def _attempt_row(
-    row: dict[str, str],
-    questions: dict[str, tuple[str, tuple[str, ...]]],
-) -> tuple[int, int, str, bool | None, tuple[str, ...]]:
-    """Parse a KT1 row; caller attaches source path and line to errors."""
-    presentation_timestamp_ms = int(row["timestamp"])
-    response_time_ms = int(row["elapsed_time"])
-    if presentation_timestamp_ms < 0 or response_time_ms < 0:
-        message = "timestamps/durations must be nonnegative milliseconds"
-        raise ValueError(message)
-    question_id = row["question_id"].strip()
-    submitted_answer = row["user_answer"].strip().casefold()
-    if submitted_answer not in {"", "a", "b", "c", "d"}:
-        message = "invalid submitted answer"
-        raise ValueError(message)
-    correct_answer, concepts = questions[question_id]
-    correct = None
-    if submitted_answer:
-        correct = submitted_answer == correct_answer
-    return presentation_timestamp_ms, response_time_ms, question_id, correct, concepts
-
-
-def exclusion_counts(
-    path: Path,
-    questions: dict[str, tuple[str, tuple[str, ...]]],
-) -> dict[str, int]:
-    """Audit missing labels/tags; total counts their union, not double counting."""
-    counts = {"untagged": 0, "unanswered": 0, "total": 0}
-    with path.open(encoding="utf-8-sig", newline="") as source:
-        for row in csv.DictReader(source):
-            untagged = not questions[row["question_id"].strip()][1]
-            unanswered = not row["user_answer"].strip()
-            if untagged:
-                counts["untagged"] += 1
-            if unanswered:
-                counts["unanswered"] += 1
-            if untagged or unanswered:
-                counts["total"] += 1
-    return counts
+def write_database(path: Path, events: list[TrainingEvent], concept_map: dict) -> int:
+    """Save one learner using the application's existing tables."""
+    if path.exists():
+        raise FileExistsError(path)
+    engine = create_engine("sqlite:///" + str(path))
+    try:
+        DatabaseController(
+            engine
+        )  # Creates the shared tables and enables foreign keys.
+        with Session(engine) as session, session.begin():
+            field = Field(id=1, name="EdNet English")
+            session.add(field)
+            concept_ids = set()
+            for event in events:
+                concept_ids.update(event.concept_ids)
+            concepts = {}
+            for concept_id in sorted(concept_ids):
+                concept = Concept(id=concept_map[concept_id], field=field)
+                concepts[concept_id] = concept
+                session.add(concept)
+            attempt_count = 0
+            for event in events:
+                # Multi-tag questions update each concept, but stay one source event.
+                for concept_id in event.concept_ids:
+                    attempt_count += 1
+                    session.add(
+                        Attempt(
+                            id=attempt_count,
+                            concept=concepts[concept_id],
+                            timestamp_ms=event.timestamp_ms,
+                            response_time_ms=event.response_time_ms,
+                            was_correct=event.correct,
+                        )
+                    )
+        return attempt_count
+    finally:
+        engine.dispose()
 
 
 def split_files(files: Sequence[Path], seed: int) -> dict[str, list[Path]]:
-    """Split whole learners approximately 70/15/15 with all three sets nonempty.
-
-    Filenames identify learners; duplicate stems are rejected. At least three
-    files are required. Stable sorting before seeded shuffle makes assignments
-    reproducible regardless of filesystem iteration order. No question-level split.
-    """
+    """Split whole learners 70/15/15, keeping all three groups nonempty."""
     if len(files) < MIN_LEARNERS:
         message = "at least three learner files are required for disjoint splits"
         raise ValueError(message)
@@ -289,7 +263,7 @@ def prepare_split(
     }
     with jsonl_path.open("w", encoding="utf-8") as output_file:
         for learner_path in learner_paths:
-            events = read_learner(learner_path, questions)
+            events, excluded = read_learner(learner_path, questions)
             if not events:
                 message = f"{learner_path}: no labeled, tagged questions available"
                 raise ValueError(message)
@@ -299,10 +273,8 @@ def prepare_split(
             summary["attempt_count"] += attempt_count
             summary["question_count"] += len(events)
             summary["learners"].append(f"ednet:{learner_path.stem}")
-            summary["excluded_counts"][learner_path.name] = exclusion_counts(
-                learner_path,
-                questions,
-            )
+            summary["excluded_counts"][learner_path.name] = excluded
+
             for event in events:
                 event_dictionary = asdict(event)
                 json_line = json.dumps(event_dictionary, sort_keys=True)
@@ -310,14 +282,6 @@ def prepare_split(
                 for concept_id in event.concept_ids:
                     summary["concept_ids"].add(concept_id)
     return summary
-
-
-def write_dataset_json(working_dir: Path, filename: str, contents: object) -> None:
-    """Save a metadata dictionary as indented JSON with a final newline."""
-    destination_path = working_dir.joinpath(filename)
-    with destination_path.open("w", encoding="utf-8") as output_file:
-        json.dump(contents, output_file, indent=2, sort_keys=True)
-        output_file.write("\n")
 
 
 def build_concept_map(
@@ -343,15 +307,7 @@ def prepare_dataset(
     seed: int = 0,
     max_learners: int | None = None,
 ) -> dict[str, object]:
-    """Convert KT1 into shared SQLite databases, JSONL splits, and ID maps.
-
-    output_dir must not exist; a failed conversion leaves no partial destination.
-    Memory holds question metadata and one learner's rows, not all interactions.
-    max_learners is a seeded random smoke-test subset, not necessarily a
-    representative research sample. At least three nonempty learners are required.
-    Train-only vocabularies reserve zero for unseen IDs to match Charlie's draft.
-    No model is loaded, trained, evaluated, or downloaded.
-    """
+    """Convert learner CSVs into databases, source events, and train-only ID maps."""
     if output_dir.exists():
         message = f"refusing to overwrite {output_dir}"
         raise FileExistsError(message)
@@ -418,8 +374,7 @@ def prepare_dataset(
         source_manifest_path = kt1_dir.joinpath("source_manifest.json")
         source_extraction = None
         if source_manifest_path.exists():
-            with source_manifest_path.open(encoding="utf-8") as source_file:
-                source_extraction = json.load(source_file)
+            source_extraction = read_json(source_manifest_path)
         manifest = {
             "source_extraction": source_extraction,
             "format_version": 3,
@@ -435,9 +390,9 @@ def prepare_dataset(
             "window_policy": "min(n, 50, floor(10*log10(n+1)))",
             "trained_model": False,
         }
-        write_dataset_json(working_dir, "vocabularies.json", vocabularies)
-        write_dataset_json(working_dir, "concept_map.json", concept_map)
-        write_dataset_json(working_dir, "manifest.json", manifest)
+        save_json(working_dir.joinpath("vocabularies.json"), vocabularies)
+        save_json(working_dir.joinpath("concept_map.json"), concept_map)
+        save_json(working_dir.joinpath("manifest.json"), manifest)
 
         # 6. Keep the finished dataset; the empty temporary folder is cleaned up.
         working_dir.rename(output_dir)

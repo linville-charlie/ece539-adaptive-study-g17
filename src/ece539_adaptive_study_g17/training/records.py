@@ -18,13 +18,23 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 27 Nov 2026.
+# This file header was last modified 30 Nov 2026.
 """Source events retain provenance that the app's single-learner schema omits."""
 
 import json
-from collections.abc import Iterable, Iterator
-from dataclasses import asdict, dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
+
+FEATURE_NAMES = (
+    "concept_id",
+    "attempt_count",
+    "avg_response_time_ms",
+    "accuracy",
+    "recent_avg_response_time_ms",
+    "recent_accuracy",
+    "correct_streak",
+)
 
 
 @dataclass(frozen=True)
@@ -85,15 +95,6 @@ class TrainingEvent:
             raise ValueError(message)
 
 
-def write_events(path: Path, events: Iterable[TrainingEvent]) -> None:
-    """Write one grouped source question per line, preserving multi-tag identity."""
-    with path.open("w", encoding="utf-8") as output:
-        for event in events:
-            event_dictionary = asdict(event)
-            json_line = json.dumps(event_dictionary, sort_keys=True)
-            output.write(json_line + "\n")
-
-
 def read_events(path: Path) -> Iterator[TrainingEvent]:
     """Read files produced by the converter; IDs are strings, times milliseconds."""
     with path.open(encoding="utf-8") as source:
@@ -113,3 +114,16 @@ def _decode_event(line: str) -> TrainingEvent:
         raise TypeError(message)
     data["concept_ids"] = tuple(data["concept_ids"])
     return TrainingEvent(**data)
+
+
+def read_json(path: Path) -> dict:
+    """Load one JSON metadata file."""
+    with path.open(encoding="utf-8") as source:
+        return json.load(source)
+
+
+def save_json(path: Path, contents: dict) -> None:
+    """Save metadata in a format that is easy to read."""
+    with path.open("w", encoding="utf-8") as output:
+        json.dump(contents, output, indent=2, sort_keys=True)
+        output.write("\n")

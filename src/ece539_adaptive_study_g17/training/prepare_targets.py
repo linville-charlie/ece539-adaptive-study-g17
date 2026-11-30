@@ -18,8 +18,8 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 27 Nov 2026.
-"""Export historical concept features and separate labels without loading an LSTM.
+# This file header was last modified 30 Nov 2026.
+"""Export the seven README input fields with separate correctness labels.
 
 Source events remain the full chronological record. Each target points to a safe
 prefix of its learner's source events rather than duplicating entire sequences.
@@ -37,24 +37,13 @@ from ece539_adaptive_study_g17.database.attempt import Attempt
 from ece539_adaptive_study_g17.database.concept import Concept
 from ece539_adaptive_study_g17.database.field import Field  # noqa: F401 -- ORM registry
 
-from .records import TrainingEvent, read_events
-from .storage import FEATURE_NAMES
+from .records import FEATURE_NAMES, TrainingEvent, read_events, read_json, save_json
 
 SPLIT_NAMES = ("train", "validation", "test")
 
 
-def learner_targets(
-    events: Sequence[TrainingEvent],
-    concept_map: dict[str, int],
-    concept_vocabulary: dict[str, int],
-) -> Iterator[dict[str, object]]:
-    """Replay available answers before each target; keep unseen concepts too.
-
-    Source events must be sorted by answer availability. Targets are processed in
-    presentation order so the available-history pointer only moves forwards.
-    Simultaneous completions are unavailable at that exact prediction time.
-    Shared Concept objects are transient: the original databases are never changed.
-    """
+def validate_history(events: Sequence[TrainingEvent]) -> None:
+    """Require one learner's distinct events in answer-availability order."""
     # Start with one learner, then check every event belongs to that learner.
     if not events:
         message = "learner history must not be empty"
@@ -77,6 +66,21 @@ def learner_targets(
 
         previous_timestamp_ms = event.timestamp_ms
         seen_interaction_ids.add(event.interaction_id)
+
+
+def learner_targets(
+    events: Sequence[TrainingEvent],
+    concept_map: dict[str, int],
+    concept_vocabulary: dict[str, int],
+) -> Iterator[dict[str, object]]:
+    """Replay available answers before each target; keep unseen concepts too.
+
+    Source events must be sorted by answer availability. Targets are processed in
+    presentation order so the available-history pointer only moves forwards.
+    Simultaneous completions are unavailable at that exact prediction time.
+    Shared Concept objects are transient: the original databases are never changed.
+    """
+    validate_history(events)
     concept_states: dict[str, Concept] = {}
     history_end_index = 0
     ordered_targets = sorted(events, key=lambda event: event.prediction_timestamp_ms)
@@ -157,12 +161,6 @@ def write_target_split(
     return counts
 
 
-def read_json_file(file_path: Path) -> dict[str, object]:
-    """Read a JSON file into a Python dictionary."""
-    with file_path.open(encoding="utf-8") as input_file:
-        return json.load(input_file)
-
-
 def validate_split_learners(source_manifest: dict[str, object]) -> None:
     """Check that each learner appears exactly once across the three splits."""
     seen_learner_ids = set()
@@ -175,43 +173,14 @@ def validate_split_learners(source_manifest: dict[str, object]) -> None:
             seen_learner_ids.add(learner_id)
 
 
-def write_target_metadata(
-    dataset_dir: Path,
-    working_dir: Path,
-    manifest: dict[str, object],
-) -> None:
-    """Copy the source metadata and save a readable summary of this export."""
-    for filename in ("concept_map.json", "vocabularies.json"):
-        source_path = dataset_dir.joinpath(filename)
-        destination_path = working_dir.joinpath(filename)
-        copyfile(source_path, destination_path)
-
-    manifest_path = working_dir.joinpath("manifest.json")
-    with manifest_path.open("w", encoding="utf-8") as output_file:
-        json.dump(manifest, output_file, indent=2, sort_keys=True)
-        output_file.write("\n")
-
-
 def prepare_targets(dataset_dir: Path, output_dir: Path) -> dict[str, object]:
-    """Read a prepared dataset, export targets, and save their metadata.
-
-    dataset_dir is the existing input folder; output_dir is the new result folder.
-    Work happens in a temporary folder first. If anything fails, Python removes
-    that folder automatically. Only a complete export becomes output_dir.
-    No model is loaded and the input files and databases are left unchanged.
-    """
-    # 1. Refuse to replace an existing export.
+    """Export training targets without changing the original dataset or model."""
     if output_dir.exists():
         raise FileExistsError(output_dir)
 
-    source_manifest_path = dataset_dir.joinpath("manifest.json")
-    concept_map_path = dataset_dir.joinpath("concept_map.json")
-    vocabularies_path = dataset_dir.joinpath("vocabularies.json")
-
-    # 2. Read the input metadata and make sure learners do not cross splits.
-    source_manifest = read_json_file(source_manifest_path)
-    concept_map = read_json_file(concept_map_path)
-    vocabularies = read_json_file(vocabularies_path)
+    source_manifest = read_json(dataset_dir.joinpath("manifest.json"))
+    concept_map = read_json(dataset_dir.joinpath("concept_map.json"))
+    vocabularies = read_json(dataset_dir.joinpath("vocabularies.json"))
     concept_vocabulary = vocabularies["concepts"]
     validate_split_learners(source_manifest)
 
@@ -223,7 +192,6 @@ def prepare_targets(dataset_dir: Path, output_dir: Path) -> dict[str, object]:
         working_dir.mkdir()
         split_counts = {}
 
-        # 4. Export training, validation, and test data separately.
         for split_name in SPLIT_NAMES:
             filename = f"{split_name}.jsonl"
             source_path = dataset_dir.joinpath(filename)
@@ -245,7 +213,7 @@ def prepare_targets(dataset_dir: Path, output_dir: Path) -> dict[str, object]:
 
         # Keep only the metadata needed to use the targets.
         manifest = {
-            "format_version": 2,
+            "format_version": 4,
             "source_dataset": str(dataset_dir.resolve()),
             "feature_names": FEATURE_NAMES,
             "counts": split_counts,
@@ -255,7 +223,9 @@ def prepare_targets(dataset_dir: Path, output_dir: Path) -> dict[str, object]:
             "weight_policy": "1 / source question tag count",
             "trained_model": False,
         }
-        write_target_metadata(dataset_dir, working_dir, manifest)
+        for filename in ("concept_map.json", "vocabularies.json"):
+            copyfile(dataset_dir.joinpath(filename), working_dir.joinpath(filename))
+        save_json(working_dir.joinpath("manifest.json"), manifest)
 
         # Move the finished export out before the temporary folder is removed.
         working_dir.rename(output_dir)
