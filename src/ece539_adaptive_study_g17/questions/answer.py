@@ -25,7 +25,7 @@
 from typing import Protocol
 
 from ece539_adaptive_study_g17.questions.question import (
-    MultipleChoiceQuestion,
+    # MultipleChoiceQuestion,
     Question,
     ShortAnswerQuestion,
 )
@@ -43,17 +43,17 @@ class Answer(Protocol):
         ...
 
 
-class MultipleChoiceAnswer(Answer):
-    """The answer to a multiple choice question."""
+# class MultipleChoiceAnswer(Answer):
+#     """The answer to a multiple choice question."""
 
-    # TODO determine if multiple-choice should have UI buttons or have the same
-    # text-based interface as short answer, just with n options provided.
-    # Right now, it's spec'd out to be its own UI component.
-    def __init__(self, question: MultipleChoiceQuestion, answer: int) -> None:
-        """Create a new multiple choice answer."""
-        raise NotImplementedError  # TODO
+#     # TODO determine if multiple-choice should have UI buttons or have the same
+#     # text-based interface as short answer, just with n options provided.
+#     # Right now, it's spec'd out to be its own UI component.
+#     def __init__(self, question: MultipleChoiceQuestion, answer: int) -> None:
+#         """Create a new multiple choice answer."""
+#         raise NotImplementedError  # TODO
 
-    # TODO Implement protocol methods.
+#     # TODO Implement protocol methods.
 
 
 class ShortAnswerAnswer(Answer):

@@ -18,7 +18,6 @@ generation.
 - [ ] Develop non-neural components
 - [ ] Write unit tests for components
 - [ ] Train primary model
-- [ ] Train backup model
 
 ### Integration and Testing (Nov. 23 - Nov. 29)
 
