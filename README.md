@@ -8,7 +8,7 @@ generation.
 ### Design and Preparatory Work (Nov. 1 - Nov. 8)
 
 - [X] Determine input data format
-- [ ] Assemble training, testing, and evaluation datasets
+- [X] Assemble training, testing, and evaluation datasets
 - [X] Prepare compute for training
 - [X] Identify backup compute
 - [X] Design non-neural components
