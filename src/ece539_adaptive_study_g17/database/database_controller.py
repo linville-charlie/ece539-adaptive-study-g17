@@ -26,7 +26,6 @@ import sqlite3
 from sqlalchemy import Engine, event
 from sqlalchemy.pool import ConnectionPoolEntry
 
-# noqa'd imports required for the tables to be created properly.
 from ece539_adaptive_study_g17.database.attempt import Attempt
 from ece539_adaptive_study_g17.database.base_table import _BaseDatabaseTable
 from ece539_adaptive_study_g17.database.concept import Concept, ConceptEvaluationData
