@@ -34,7 +34,7 @@ class QuestionController:
         """Create a question controller."""
         raise NotImplementedError  # TODO
 
-    def select_next_question(self) -> Question:
+    def select_next_question(self) -> tuple[Question, str]:
         """Select the next question the user should see."""
         raise NotImplementedError  # TODO
 
