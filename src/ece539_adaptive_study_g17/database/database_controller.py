@@ -17,8 +17,9 @@
 # Authors of this file:
 #
 # - Quentin Schultz
+# - Ella Wulf
 #
-# This file header was last modified 21 Nov 2026.
+# This file header was last modified 30 Nov 2026.
 """Interact with the local sqlite database using `sqlalchemy`."""
 
 import sqlite3
@@ -61,12 +62,13 @@ class DatabaseController:
 
     def create_field_column(
         self,
+        field_id: int,
         name: str,
         data_type: DataType,
         enforce_uniqueness: bool = False,
         required: bool = False,
-    ) -> Field:
-        """Create and return a field column with a given name."""
+    ) -> FieldColumn:
+        """Create and return a field column with a given name in a field."""
         raise NotImplementedError  # TODO
 
     def get_field_column_by_id(self, field_column_id: int) -> FieldColumn:
@@ -108,7 +110,7 @@ class DatabaseController:
         concept_id: int,
         timestamp_ms: int,
         response_time_ms: int,
-        was_correct: int,
+        was_correct: bool,
     ) -> Attempt:
         """Add an attempt to history."""
         raise NotImplementedError  # TODO
