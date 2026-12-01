@@ -28,6 +28,7 @@ from math import floor, log
 from typing import TYPE_CHECKING
 
 from sqlalchemy import ForeignKey, select
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, selectinload
 
 from ece539_adaptive_study_g17.database import CONCEPT_TABLE, FIELD_TABLE_ID
@@ -61,6 +62,11 @@ class Concept(_BaseDatabaseTable):
         passive_deletes=True,
         order_by="Attempt.timestamp_ms",
     )
+
+    @hybrid_property
+    def valid(self) -> bool:
+        """Evaluate if a concept is missing any required facts."""
+        raise NotImplementedError  # TODO
 
     def get_evaluation_data(self) -> ConceptEvaluationData:
         """Get the historic data for use in selection."""
