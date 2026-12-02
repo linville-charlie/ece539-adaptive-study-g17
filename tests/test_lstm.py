@@ -18,135 +18,151 @@
 #
 # - Charlie Linville
 #
-# This file header was last modified 21 Nov 2026.
-"""Check that training and prediction use only earlier answers."""
+# This file header was last modified 28 Nov 2026.
+"""Check the six-feature training and prediction input."""
 
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import torch
 
 from ece539_adaptive_study_g17.prediction.lstm_data import (
+    FEATURE_NAMES,
+    HistoryStep,
     LSTMPredictor,
     collate_samples,
+    feature_row,
+    load_samples,
     make_samples,
-    make_vocabs,
-    split_learners,
 )
 from ece539_adaptive_study_g17.prediction.lstm_model import LSTMErrorModel
 from ece539_adaptive_study_g17.prediction.train_lstm import train_lstm
 
-
-@dataclass(frozen=True)
-class Interaction:
-    learner_id: str
-    interaction_id: str
-    question_id: str
-    concept_ids: tuple[str, ...]
-    subject_id: str
-    timestamp_ms: int
-    response_time_ms: int | None
-    correct: bool
-
-
-def extract_features(
-    history: Sequence[Interaction], _concept_id: str, _timestamp_ms: int
-) -> SimpleNamespace:
-    values = (0.0, float(history[-1].correct) if history else 0.0) + (0.0,) * 10
-    mask = (bool(history),) * 12
-    return SimpleNamespace(values=values, observed_mask=mask)
+EMPTY = {
+    "attempt_count": 0,
+    "avg_response_time_ms": 0,
+    "accuracy": 0.0,
+    "recent_avg_response_time_ms": 0,
+    "recent_accuracy": 0.0,
+    "correct_streak": 0,
+}
+AFTER_CORRECT = {
+    "attempt_count": 1,
+    "avg_response_time_ms": 1000,
+    "accuracy": 1.0,
+    "recent_avg_response_time_ms": 1000,
+    "recent_accuracy": 1.0,
+    "correct_streak": 1,
+}
 
 
-def test_target_answer_is_not_in_its_input() -> None:
-    earlier = Interaction("learner", "a1", "q1", ("a",), "math", 1000, 300, True)
-    target = Interaction("learner", "a2", "q2", ("a",), "math", 2000, 400, False)
-    concepts, subjects = make_vocabs([earlier, target])
-    original = make_samples([earlier, target], concepts, subjects, extract_features)[1]
-    changed = replace(target, correct=True, response_time_ms=999)
-    updated = make_samples([earlier, changed], concepts, subjects, extract_features)[1]
-
-    assert torch.equal(original.features, updated.features)
-    assert torch.equal(original.history_concept_ids, updated.history_concept_ids)
-    assert original.error == 1
-    assert updated.error == 0
-
-    changed_history = make_samples(
-        [replace(earlier, correct=False), target],
-        concepts,
-        subjects,
-        extract_features,
-    )[1]
-    assert not torch.equal(original.features, changed_history.features)
+def target(
+    interaction_id: str,
+    concept_id: int,
+    features: dict,
+    **changes: object,
+) -> dict:
+    row = {
+        "learner_id": "learner",
+        "interaction_id": interaction_id,
+        "embedding_concept_id": concept_id,
+        "prediction_timestamp_ms": 0,
+        "history_end_index": 0,
+        "features": features,
+        "label_error": 0,
+        "weight": 1.0,
+    }
+    row.update(changes)
+    return row
 
 
-def test_multi_tag_attempt_has_one_total_weight() -> None:
-    target = Interaction("learner", "a1", "q1", ("a", "b"), "math", 1000, None, False)
-    concepts, subjects = make_vocabs([target])
-    samples = make_samples([target], concepts, subjects, extract_features)
-
-    expected_samples = 2
-    assert len(samples) == expected_samples
-    assert [sample.error for sample in samples] == [1, 1]
-    assert sum(sample.weight for sample in samples) == 1
-    assert collate_samples(samples)[0].shape == (2, 1, 27)
-
-
-def test_past_skill_ids_and_answers_are_in_sequence() -> None:
-    first = Interaction("learner", "a1", "q1", ("a", "b"), "math", 1000, 300, False)
-    second = Interaction("learner", "a2", "q2", ("b",), "math", 2000, None, True)
-    target = Interaction("learner", "a3", "q3", ("a",), "math", 3000, 400, False)
-    concepts, subjects = make_vocabs([first, second, target])
-    sample = make_samples(
-        [first, second, target], concepts, subjects, extract_features
-    )[-1]
-
-    assert sample.history_concept_ids.tolist() == [[1, 2], [2, 0], [0, 0]]
-    assert sample.features[:, -3].tolist() == [0.0, 1.0, 0.0]
-    assert sample.features[:, -1].tolist() == [1.0, 0.0, 0.0]
-    assert sample.features[0, -2] > 0
-
-
-def test_learner_split_is_disjoint() -> None:
-    rows = [
-        Interaction(str(i), str(i), "q", ("a",), "math", 1000, None, True)
-        for i in range(20)
+def example() -> tuple[list[dict], list[dict]]:
+    events = [
+        {"learner_id": "learner", "interaction_id": "a1", "timestamp_ms": 1000},
+        {"learner_id": "learner", "interaction_id": "a2", "timestamp_ms": 2500},
+        {"learner_id": "learner", "interaction_id": "a3", "timestamp_ms": 4000},
     ]
-    train, dev, test = split_learners(rows)
-    assert (len(train), len(dev), len(test)) == (14, 3, 3)
-    assert {row.learner_id for row in train}.isdisjoint(
-        row.learner_id for row in dev + test
+    targets = [
+        target("a1", 1, EMPTY, weight=0.5),
+        target("a1", 2, EMPTY, weight=0.5),
+        target(
+            "a2",
+            1,
+            AFTER_CORRECT,
+            prediction_timestamp_ms=2000,
+            history_end_index=1,
+            label_error=1,
+        ),
+        target(
+            "a3",
+            2,
+            AFTER_CORRECT,
+            prediction_timestamp_ms=2500,
+            history_end_index=2,
+        ),
+    ]
+    return events, targets
+
+
+def test_six_features_and_cold_start() -> None:
+    assert feature_row(EMPTY).tolist() == [0.0] * 6
+    row = feature_row(AFTER_CORRECT)
+    assert row.shape == (6,)
+    assert row[2] == 1.0
+    assert row[4] == 1.0
+    assert row[0] > 0
+    assert row[1] > 0
+
+
+def test_history_excludes_target_and_simultaneous_answer() -> None:
+    events, targets = example()
+    samples = make_samples(events, targets)
+
+    assert sum(sample.weight for sample in samples[:2]) == 1
+    assert samples[2].features.shape == (2, 6)
+    assert samples[2].history_concept_ids.tolist() == [[1, 2], [0, 0]]
+    assert samples[2].error == 1
+    assert samples[3].features.shape == (2, 6)
+
+    changed = [*targets]
+    changed[2] = {**targets[2], "label_error": 0}
+    assert torch.equal(samples[2].features, make_samples(events, changed)[2].features)
+
+
+def test_loads_ednet_jsonl_by_learner(tmp_path: Path) -> None:
+    events, targets = example()
+    source_path = tmp_path / "source.jsonl"
+    target_path = tmp_path / "targets.jsonl"
+    source_path.write_text(
+        "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
+    )
+    target_path.write_text(
+        "".join(json.dumps(row) + "\n" for row in targets), encoding="utf-8"
     )
 
-
-def test_predictor_scores_candidate_concepts() -> None:
-    history = [Interaction("learner", "a1", "q1", ("a",), "math", 1000, 300, True)]
-    concepts, subjects = make_vocabs(history)
-    model = LSTMErrorModel(len(concepts) + 1, len(subjects) + 1)
-    predictor = LSTMPredictor(model, concepts, subjects, extract_features)
-    request = SimpleNamespace(
-        history=history,
-        concept_id="a",
-        subject_id="math",
-        prediction_timestamp_ms=2000,
-        feature_vector=extract_features(history, "a", 2000),
-    )
-    assert 0 <= predictor.predict_error(request) <= 1
-    request.concept_id = "new"
-    request.subject_id = "new subject"
-    assert 0 <= predictor.predict_error(request) <= 1
+    samples = list(load_samples(source_path, target_path))
+    assert len(samples) == len(targets)
+    assert samples[2].history_concept_ids.tolist() == [[1, 2], [0, 0]]
 
 
-def test_training_uses_prepared_batches() -> None:
-    rows = [
-        Interaction("learner", "a1", "q1", ("a",), "math", 1000, 300, True),
-        Interaction("learner", "a2", "q2", ("a",), "math", 2000, 400, False),
-    ]
-    concepts, subjects = make_vocabs(rows)
-    model = LSTMErrorModel(len(concepts) + 1, len(subjects) + 1)
-    batch = collate_samples(make_samples(rows, concepts, subjects, extract_features))
+def test_training_and_prediction_use_six_values() -> None:
+    events, targets = example()
+    samples = make_samples(events, targets)
+    model = LSTMErrorModel(concept_count=3)
+    batch = collate_samples(samples)
 
+    assert batch[0].shape[0] == len(samples)
+    assert batch[0].shape[2] == len(FEATURE_NAMES)
     epochs = 2
     losses = train_lstm(model, [batch], epochs=epochs)
     assert len(losses) == epochs
     assert all(loss >= 0 for loss in losses)
+
+    request = SimpleNamespace(
+        history=[HistoryStep(EMPTY, (1, 2), 1000)],
+        concept_id=1,
+        features=AFTER_CORRECT,
+        prediction_timestamp_ms=2000,
+    )
+    assert 0 <= LSTMPredictor(model).predict_error(request) <= 1
