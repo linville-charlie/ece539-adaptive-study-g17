@@ -18,13 +18,24 @@
 #
 # - Quentin Schultz
 #
-# This file header was last modified 21 Nov 2026.
+# This file header was last modified 1 Dec 2026.
 """Management of the questioning system."""
 
 from ece539_adaptive_study_g17.database.database_controller import DatabaseController
 from ece539_adaptive_study_g17.questions.answer import Answer
 from ece539_adaptive_study_g17.questions.language_model_interface import AnswerResult
 from ece539_adaptive_study_g17.questions.question import Question
+
+
+class NoValidConceptsError(Exception):
+    """Raised when no valid concept exists to build a question from."""
+
+    def __init__(self) -> None:
+        """Explain why no question could be made."""
+        super().__init__(
+            "There are no valid concepts to ask a question about. "
+            "Add concepts in the data page first."
+        )
 
 
 class QuestionController:
@@ -35,7 +46,15 @@ class QuestionController:
         raise NotImplementedError  # TODO
 
     def select_next_question(self) -> tuple[Question, str]:
-        """Select the next question the user should see."""
+        """Select the next question the user should see.
+
+        Returns:
+            The question, and the text to show the user for it.
+
+        Raises:
+            NoValidConceptsError: If no concept is valid enough to question on.
+
+        """
         raise NotImplementedError  # TODO
 
     def accept_question_answer(self, answer: Answer) -> AnswerResult:
