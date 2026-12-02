@@ -378,7 +378,7 @@ class ConceptManagementUIComponent(ttk.Frame):
             msg = f"{cleaned} is already a column of this field."
             raise ValueError(msg)
         if draft.data_type not in SELECTABLE_DATA_TYPES:
-            msg = "Only numeric, text, and true/false columns can be practised."
+            msg = "Only numeric, text, and true/false columns can be practiced."
             raise ValueError(msg)
         column = self._database_controller.create_field_column(
             self._field.id,
@@ -414,7 +414,7 @@ class ConceptManagementUIComponent(ttk.Frame):
             msg = f"{cleaned} is already a column of this field."
             raise ValueError(msg)
         if draft.data_type not in SELECTABLE_DATA_TYPES:
-            msg = "Only numeric, text, and true/false columns can be practised."
+            msg = "Only numeric, text, and true/false columns can be practiced."
             raise ValueError(msg)
         self._database_controller.update_field_column(
             column.id,

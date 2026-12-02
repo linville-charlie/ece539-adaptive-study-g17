@@ -112,13 +112,13 @@ def test_the_copyright_line_is_on_the_study_page(app: UIApp) -> None:
     labels = [
         widget.cget("text")
         for widget in app.winfo_children()
-        if isinstance(widget, tk.ttk.Label)
+        if isinstance(widget, tk.ttk.Label)  # ty: ignore[possibly-missing-submodule]
     ]
 
     assert COPYRIGHT_TEXT in labels
 
 
-def test_the_copyright_line_names_the_authors_and_licence() -> None:
+def test_the_copyright_line_names_the_authors_and_license() -> None:
     assert "Kancherla" in COPYRIGHT_TEXT
     assert "Schultz" in COPYRIGHT_TEXT
     assert "AGPL" in COPYRIGHT_TEXT

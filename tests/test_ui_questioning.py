@@ -26,7 +26,6 @@ questions are chosen or marked.
 """
 
 import tkinter as tk
-from collections.abc import Iterator
 from unittest.mock import MagicMock
 
 import pytest
@@ -41,7 +40,7 @@ from ece539_adaptive_study_g17.questions.question import (
 from ece539_adaptive_study_g17.questions.question_controller import NoValidConceptsError
 from ece539_adaptive_study_g17.ui.questioning import (
     NO_CONCEPTS_MESSAGE,
-    RESULT_COLOURS,
+    RESULT_COLORS,
     QuestioningUIComponent,
 )
 
@@ -75,9 +74,7 @@ def question_controller(question: Question) -> MagicMock:
 
 
 @pytest.fixture
-def component(
-    root: tk.Tk, question_controller: MagicMock
-) -> Iterator[QuestioningUIComponent]:
+def component(root: tk.Tk, question_controller: MagicMock) -> QuestioningUIComponent:
     """Give the page an empty window to draw itself in."""
     page = QuestioningUIComponent(root, question_controller=question_controller)
     realize(page, root)
@@ -138,7 +135,7 @@ def test_a_changed_data_page_makes_the_next_question_fresh(
 # Having nothing to ask about
 
 
-def test_the_user_is_told_when_there_is_nothing_to_practise(
+def test_the_user_is_told_when_there_is_nothing_to_practice(
     component: QuestioningUIComponent, question_controller: MagicMock
 ) -> None:
     question_controller.select_next_question.side_effect = NoValidConceptsError()
@@ -150,7 +147,7 @@ def test_the_user_is_told_when_there_is_nothing_to_practise(
     assert component._question_var.get() == ""
 
 
-def test_the_user_can_no_longer_answer_when_there_is_nothing_to_practise(
+def test_the_user_can_no_longer_answer_when_there_is_nothing_to_practice(
     component: QuestioningUIComponent, question_controller: MagicMock
 ) -> None:
     question_controller.select_next_question.side_effect = NoValidConceptsError()
@@ -216,7 +213,7 @@ def test_a_correct_answer_is_a_success(
 
     assert component._feedback_var.get() == "Correct!"
     colour = str(component._feedback_label.cget("foreground"))
-    assert colour == RESULT_COLOURS["correct"]
+    assert colour == RESULT_COLORS["correct"]
 
 
 def test_a_wrong_answer_shows_the_right_one(
@@ -230,7 +227,7 @@ def test_a_wrong_answer_shows_the_right_one(
     component.submit_answer()
 
     assert "Madison" in component._feedback_var.get()
-    assert str(component._feedback_label.cget("foreground")) == RESULT_COLOURS["wrong"]
+    assert str(component._feedback_label.cget("foreground")) == RESULT_COLORS["wrong"]
 
 
 def test_the_explanation_is_shown_with_the_result(
@@ -287,7 +284,7 @@ def test_enter_submits_the_answer(
 ) -> None:
     component.ensure_question()
 
-    handled = component._on_submit(None)
+    handled = component._on_submit(None)  # ty: ignore[invalid-argument-type]
 
     assert question_controller.accept_question_answer.call_count == 1
     assert handled == "break"

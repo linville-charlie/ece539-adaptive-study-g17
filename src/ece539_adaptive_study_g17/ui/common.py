@@ -32,7 +32,7 @@ COPYRIGHT_TEXT = (
     "Q. Schultz, E. Wulf. Licensed under the GNU AGPL v3 or later."
 )
 
-# Only these data types can be practised: questions are short answer, so an
+# Only these data types can be practiced: questions are short answer, so an
 # image can neither be shown in a column nor answered in a text box.
 SELECTABLE_DATA_TYPES: tuple[DataType, ...] = (
     DataType.Numeric,
@@ -165,7 +165,7 @@ def concept_issues(
     issues: list[CellIssue] = []
     for column in field_columns:
         text = fact_text(concept, column)
-        if is_blank(text):
+        if text is None or is_blank(text):
             if column.required:
                 issues.append(CellIssue(column.id, f"{column.name} needs a value."))
             continue
@@ -192,7 +192,7 @@ def _duplicate_values(
     for concept in concepts:
         for column in unique_columns:
             text = fact_text(concept, column)
-            if is_blank(text):
+            if text is None or is_blank(text):
                 continue
             try:
                 value = normalize_value(column.data_type, text)

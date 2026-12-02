@@ -33,12 +33,12 @@ from ece539_adaptive_study_g17.questions.question_controller import (
 )
 
 NO_CONCEPTS_MESSAGE = (
-    "There is nothing to practise yet: no valid concepts exist.\n"
+    "There is nothing to practice yet: no valid concepts exist.\n"
     "On the data page, add fields, field columns, concepts and their facts, "
     "then come back here."
 )
 
-RESULT_COLOURS = {"correct": "#1b5e20", "wrong": "#b71c1c"}
+RESULT_COLORS = {"correct": "#1b5e20", "wrong": "#b71c1c"}
 
 
 class QuestioningUIComponent(ttk.Frame):
@@ -227,10 +227,10 @@ class QuestioningUIComponent(ttk.Frame):
         self._answered = True
         if result.is_correct:
             self._feedback_var.set("Correct!")
-            self._feedback_label.configure(foreground=RESULT_COLOURS["correct"])
+            self._feedback_label.configure(foreground=RESULT_COLORS["correct"])
         else:
             self._feedback_var.set(f"Not quite. The answer is: {result.correct_answer}")
-            self._feedback_label.configure(foreground=RESULT_COLOURS["wrong"])
+            self._feedback_label.configure(foreground=RESULT_COLORS["wrong"])
         if result.explanation:
             self._feedback_var.set(f"{self._feedback_var.get()}\n{result.explanation}")
 

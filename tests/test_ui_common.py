@@ -93,7 +93,7 @@ def test_image_columns_are_refused() -> None:
         normalize_value(DataType.Image, "picture")
 
 
-def test_only_practisable_data_types_are_offered() -> None:
+def test_only_practicable_data_types_are_offered() -> None:
     assert DataType.Image not in SELECTABLE_DATA_TYPES
     assert DataType.Image not in DATA_TYPE_LABELS
     assert set(SELECTABLE_DATA_TYPES) == set(DATA_TYPE_LABELS)
