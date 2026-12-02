@@ -1,7 +1,8 @@
 <!-- Author: Aniketh Kancherla -->
 # Initial LSTM training report
 
-Author: Aniketh Kancherla  
+Author: Aniketh Kancherla
+
 Run date: December 2, 2026
 
 ## Purpose and integration
