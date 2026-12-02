@@ -17,21 +17,45 @@
 # Authors of this file:
 #
 # - Quentin Schultz
+# - Ella Wulf
 #
-# This file header was last modified 21 Nov 2026.
+# This file header was last modified 30 Nov 2026.
 """Interact with the local sqlite database using `sqlalchemy`."""
 
 import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
 
-from sqlalchemy import Engine, event
+from sqlalchemy import Engine, event, func, select
+from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.interfaces import ORMOption
 from sqlalchemy.pool import ConnectionPoolEntry
 
-# noqa'd imports required for the tables to be created properly.
-from ece539_adaptive_study_g17.database.attempt import Attempt  # noqa: F401
+from ece539_adaptive_study_g17.database.attempt import Attempt
 from ece539_adaptive_study_g17.database.base_table import _BaseDatabaseTable
 from ece539_adaptive_study_g17.database.concept import Concept, ConceptEvaluationData
-from ece539_adaptive_study_g17.database.fact import Fact  # noqa: F401
-from ece539_adaptive_study_g17.database.field import Field, FieldColumn  # noqa: F401
+from ece539_adaptive_study_g17.database.fact import Fact
+from ece539_adaptive_study_g17.database.field import DataType, Field, FieldColumn
+
+# Returned objects are used after their session closes, so everything a caller
+# may read is loaded up front instead of lazily. A field column's own facts are
+# left out since they can hold many images.
+_FIELD_COLUMNS_LOAD = selectinload(Field.field_columns).selectinload(FieldColumn.field)
+_FIELD_LOAD_OPTIONS: tuple[ORMOption, ...] = (_FIELD_COLUMNS_LOAD,)
+_FIELD_COLUMN_LOAD_OPTIONS: tuple[ORMOption, ...] = (
+    selectinload(FieldColumn.field).options(_FIELD_COLUMNS_LOAD),
+)
+_FACT_LOAD_OPTIONS: tuple[ORMOption, ...] = (
+    selectinload(Fact.concept),
+    selectinload(Fact.field_column),
+)
+_CONCEPT_LOAD_OPTIONS: tuple[ORMOption, ...] = (
+    selectinload(Concept.field).options(_FIELD_COLUMNS_LOAD),
+    selectinload(Concept.facts).options(
+        selectinload(Fact.concept), selectinload(Fact.field_column)
+    ),
+    selectinload(Concept.attempts),
+)
 
 
 class DatabaseController:
@@ -52,10 +76,183 @@ class DatabaseController:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
+    @contextmanager
+    def _transaction(self) -> Generator[Session]:
+        """Open a session that commits on success and rolls back on error.
+
+        Objects keep their loaded values after the commit so they can be returned.
+        """
+        with Session(self._engine, expire_on_commit=False) as session, session.begin():
+            yield session
+
+    def create_field(self, name: str) -> Field:
+        """Create and return a field with a given name."""
+        with self._transaction() as session:
+            field = Field(name=name)
+            session.add(field)
+            session.flush()
+            field_id = field.id
+        return self.get_field_by_id(field_id)
+
+    def get_field_by_id(self, field_id: int) -> Field:
+        """Get a `Field` by its id."""
+        with self._transaction() as session:
+            return session.get_one(Field, field_id, options=_FIELD_LOAD_OPTIONS)
+
+    def create_field_column(
+        self,
+        field_id: int,
+        name: str,
+        data_type: DataType,
+        enforce_uniqueness: bool = False,
+        required: bool = False,
+    ) -> FieldColumn:
+        """Create and return a field column with a given name in a field."""
+        with self._transaction() as session:
+            field_column = FieldColumn(
+                field_id=field_id,
+                name=name,
+                data_type=data_type,
+                enforce_uniqueness=enforce_uniqueness,
+                required=required,
+            )
+            session.add(field_column)
+            session.flush()
+            field_column_id = field_column.id
+        return self.get_field_column_by_id(field_column_id)
+
+    def get_field_column_by_id(self, field_column_id: int) -> FieldColumn:
+        """Get a `FieldColumn` by its id."""
+        with self._transaction() as session:
+            return session.get_one(
+                FieldColumn, field_column_id, options=_FIELD_COLUMN_LOAD_OPTIONS
+            )
+
+    def create_concept(self, field_id: int) -> Concept:
+        """Create a new concept in a field."""
+        with self._transaction() as session:
+            concept = Concept(field_id=field_id)
+            session.add(concept)
+            session.flush()
+            concept_id = concept.id
+        return self.get_concept_by_id(concept_id)
+
+    def count_concepts(self) -> int:
+        """Return the number of valid concepts."""
+        with self._transaction() as session:
+            return session.scalars(
+                select(func.count()).select_from(Concept).where(Concept.valid)
+            ).one()
+
     def get_concept_by_id(self, id: int) -> Concept:
         """Return a Concept to for question generation and answer evaluation."""
-        raise NotImplementedError  # TODO
+        with self._transaction() as session:
+            return session.get_one(Concept, id, options=_CONCEPT_LOAD_OPTIONS)
 
     def get_concepts_for_selection(self) -> list[ConceptEvaluationData]:
-        """Return data on all concepts for concept selection."""
-        raise NotImplementedError  # TODO
+        """Return data on all valid concepts for concept selection."""
+        with self._transaction() as session:
+            concepts = session.scalars(
+                select(Concept)
+                .where(Concept.valid)
+                .options(selectinload(Concept.attempts))
+                .order_by(Concept.id)
+            ).all()
+            return [concept.get_evaluation_data() for concept in concepts]
+
+    def create_fact(
+        self,
+        concept_id: int,
+        field_column_id: int,
+        value_str: str | None,
+        value_blob: bytes | None,
+    ) -> Fact:
+        """Create a fact at the concept and field column.
+
+        Image columns take `value_blob`; all other data types take `value_str`.
+
+        Raises:
+            ValueError: If the value does not fit the column, the column is not in
+                the concept's field, or the column's uniqueness would be broken.
+
+        """
+        with self._transaction() as session:
+            concept = session.get_one(Concept, concept_id)
+            field_column = session.get_one(FieldColumn, field_column_id)
+
+            if field_column.field_id != concept.field_id:
+                msg = "The field column is not in the concept's field."
+                raise ValueError(msg)
+            self._check_fact_value(field_column, value_str, value_blob)
+            if field_column.enforce_uniqueness and self._value_taken(
+                session, field_column_id, value_str, value_blob
+            ):
+                msg = f"Another concept already has this value in {field_column.name}."
+                raise ValueError(msg)
+
+            fact = Fact(
+                concept_id=concept_id,
+                field_column_id=field_column_id,
+                value_str=value_str,
+                value_blob=value_blob,
+            )
+            session.add(fact)
+        return self.get_fact(concept_id, field_column_id)
+
+    def get_fact(self, concept_id: int, field_column_id: int) -> Fact:
+        """Get the fact tied to the concept and field column."""
+        with self._transaction() as session:
+            return session.get_one(
+                Fact, (concept_id, field_column_id), options=_FACT_LOAD_OPTIONS
+            )
+
+    def add_attempt(
+        self,
+        concept_id: int,
+        timestamp_ms: int,
+        response_time_ms: int,
+        was_correct: bool,
+    ) -> Attempt:
+        """Add an attempt to history."""
+        with self._transaction() as session:
+            attempt = Attempt(
+                concept_id=concept_id,
+                timestamp_ms=timestamp_ms,
+                response_time_ms=response_time_ms,
+                was_correct=was_correct,
+            )
+            session.add(attempt)
+        return attempt
+
+    @staticmethod
+    def _check_fact_value(
+        field_column: FieldColumn, value_str: str | None, value_blob: bytes | None
+    ) -> None:
+        """Raise a `ValueError` if the value is stored in the wrong slot."""
+        if field_column.data_type == DataType.Image:
+            if value_str is not None:
+                msg = "Image columns store their value in value_blob."
+                raise ValueError(msg)
+        elif value_blob is not None:
+            msg = f"{field_column.data_type.name} columns store values in value_str."
+            raise ValueError(msg)
+
+    @staticmethod
+    def _value_taken(
+        session: Session,
+        field_column_id: int,
+        value_str: str | None,
+        value_blob: bytes | None,
+    ) -> bool:
+        """Return if another fact in the field column already has this value."""
+        if value_str is None and value_blob is None:
+            return False
+        value_matches = (
+            Fact.value_str == value_str
+            if value_str is not None
+            else Fact.value_blob == value_blob
+        )
+        duplicate = select(Fact.concept_id).where(
+            Fact.field_column_id == field_column_id, value_matches
+        )
+        return session.scalar(select(duplicate.exists())) or False

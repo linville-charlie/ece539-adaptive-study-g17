@@ -19,7 +19,7 @@
 # - Quentin Schultz
 # - Ella Wulf
 #
-# This file header was last modified 25 Nov 2026.
+# This file header was last modified 30 Nov 2026.
 """Manages database and project concepts."""
 
 from collections.abc import Sequence
@@ -27,18 +27,22 @@ from dataclasses import dataclass
 from math import floor, log
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, select
+from sqlalchemy import ColumnElement, ForeignKey, func, or_, select
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, selectinload
 
 from ece539_adaptive_study_g17.database import CONCEPT_TABLE, FIELD_TABLE_ID
 from ece539_adaptive_study_g17.database.attempt import Attempt
 from ece539_adaptive_study_g17.database.base_table import _BaseDatabaseTable
 from ece539_adaptive_study_g17.database.fact import Fact
+from ece539_adaptive_study_g17.database.field import FieldColumn
 
 if TYPE_CHECKING:
     from ece539_adaptive_study_g17.database.field import Field
 
 MAX_RECENCY = 50
+# Text made only of these characters counts as blank, so it doesn't fill a fact.
+BLANK_CHARACTERS = " \t\n\r"
 
 
 class Concept(_BaseDatabaseTable):
@@ -61,6 +65,52 @@ class Concept(_BaseDatabaseTable):
         passive_deletes=True,
         order_by="Attempt.timestamp_ms",
     )
+
+    @hybrid_property
+    def valid(self) -> bool:
+        """Evaluate if a concept is missing any required facts.
+
+        A required fact is missing if there is no fact for that field column, or
+        the fact holds neither a blob nor non-blank text. Needs `facts` and
+        `field.field_columns` loaded.
+        """
+        filled_column_ids = {
+            fact.field_column_id
+            for fact in self.facts
+            if fact.value_blob is not None
+            or (
+                fact.value_str is not None
+                and fact.value_str.strip(BLANK_CHARACTERS) != ""
+            )
+        }
+        return all(
+            column.id in filled_column_ids
+            for column in self.field.field_columns
+            if column.required
+        )
+
+    @valid.inplace.expression
+    @classmethod
+    def _valid_expression(cls) -> ColumnElement[bool]:
+        """Build the SQL version of `valid`, so queries can filter on it."""
+        filled_fact = (
+            select(Fact.concept_id)
+            .where(
+                Fact.concept_id == cls.id,
+                Fact.field_column_id == FieldColumn.id,
+                or_(
+                    Fact.value_blob.is_not(None),
+                    func.trim(Fact.value_str, BLANK_CHARACTERS) != "",
+                ),
+            )
+            .correlate_except(Fact)
+        )
+        missing_required_column = select(FieldColumn.id).where(
+            FieldColumn.field_id == cls.field_id,
+            FieldColumn.required.is_(True),
+            ~filled_fact.exists(),
+        )
+        return ~missing_required_column.exists()
 
     def get_evaluation_data(self) -> ConceptEvaluationData:
         """Get the historic data for use in selection."""

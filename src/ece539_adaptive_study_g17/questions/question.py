@@ -47,14 +47,14 @@ class QuestionType:
     """A type of question."""
 
 
-class MultipleChoiceQuestion(QuestionType):
-    """A multiple choice question."""
+# class MultipleChoiceQuestion(QuestionType):
+#     """A multiple choice question."""
 
-    number_responses: int = 4
+#     number_responses: int = 4
 
-    def __init__(self) -> None:
-        """Specify a multiple choice question."""
-        raise NotImplementedError  # TODO
+#     def __init__(self) -> None:
+#         """Specify a multiple choice question."""
+#         raise NotImplementedError  # TODO
 
 
 class ShortAnswerQuestion(QuestionType):
