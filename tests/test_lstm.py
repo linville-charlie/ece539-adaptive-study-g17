@@ -18,12 +18,13 @@
 #
 # - Charlie Linville
 #
-# This file header was last modified 28 Nov 2026.
+# This file header was last modified 2 Dec 2026.
 """Check the six-feature training and prediction input."""
 
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TypedDict, Unpack
 
 import torch
 
@@ -31,6 +32,8 @@ from ece539_adaptive_study_g17.prediction.lstm_data import (
     FEATURE_NAMES,
     HistoryStep,
     LSTMPredictor,
+    SourceEvent,
+    TargetRow,
     collate_samples,
     feature_row,
     load_samples,
@@ -39,7 +42,7 @@ from ece539_adaptive_study_g17.prediction.lstm_data import (
 from ece539_adaptive_study_g17.prediction.lstm_model import LSTMErrorModel
 from ece539_adaptive_study_g17.prediction.train_lstm import train_lstm
 
-EMPTY = {
+EMPTY: dict[str, float] = {
     "attempt_count": 0,
     "avg_response_time_ms": 0,
     "accuracy": 0.0,
@@ -47,7 +50,7 @@ EMPTY = {
     "recent_accuracy": 0.0,
     "correct_streak": 0,
 }
-AFTER_CORRECT = {
+AFTER_CORRECT: dict[str, float] = {
     "attempt_count": 1,
     "avg_response_time_ms": 1000,
     "accuracy": 1.0,
@@ -57,33 +60,38 @@ AFTER_CORRECT = {
 }
 
 
+class TargetChanges(TypedDict, total=False):
+    prediction_timestamp_ms: int
+    history_end_index: int
+    label_error: int
+    weight: float
+
+
 def target(
     interaction_id: str,
     concept_id: int,
-    features: dict,
-    **changes: object,
-) -> dict:
-    row = {
+    features: dict[str, float],
+    **changes: Unpack[TargetChanges],
+) -> TargetRow:
+    return {
         "learner_id": "learner",
         "interaction_id": interaction_id,
         "embedding_concept_id": concept_id,
-        "prediction_timestamp_ms": 0,
-        "history_end_index": 0,
+        "prediction_timestamp_ms": changes.get("prediction_timestamp_ms", 0),
+        "history_end_index": changes.get("history_end_index", 0),
         "features": features,
-        "label_error": 0,
-        "weight": 1.0,
+        "label_error": changes.get("label_error", 0),
+        "weight": changes.get("weight", 1.0),
     }
-    row.update(changes)
-    return row
 
 
-def example() -> tuple[list[dict], list[dict]]:
-    events = [
+def example() -> tuple[list[SourceEvent], list[TargetRow]]:
+    events: list[SourceEvent] = [
         {"learner_id": "learner", "interaction_id": "a1", "timestamp_ms": 1000},
         {"learner_id": "learner", "interaction_id": "a2", "timestamp_ms": 2500},
         {"learner_id": "learner", "interaction_id": "a3", "timestamp_ms": 4000},
     ]
-    targets = [
+    targets: list[TargetRow] = [
         target("a1", 1, EMPTY, weight=0.5),
         target("a1", 2, EMPTY, weight=0.5),
         target(
@@ -126,7 +134,8 @@ def test_history_excludes_target_and_simultaneous_answer() -> None:
     assert samples[3].features.shape == (2, 6)
 
     changed = [*targets]
-    changed[2] = {**targets[2], "label_error": 0}
+    changed[2] = targets[2].copy()
+    changed[2]["label_error"] = 0
     assert torch.equal(samples[2].features, make_samples(events, changed)[2].features)
 
 
