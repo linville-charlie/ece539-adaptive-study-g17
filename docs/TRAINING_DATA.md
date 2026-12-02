@@ -116,14 +116,67 @@ availability order, then take `events[:history_end_index]`. Keep that source dat
 with the targets. Do not use a learner's final database summary for every past
 question: it would include future answers.
 
-## Model integration
+## Train the LSTM
 
-This export follows the README, not the older twelve-feature adapter in
-`prediction/lstm_data.py`. The twelve-feature exporter and tensor-loading bridge
-have been removed. No LSTM code or architecture was changed. The team still needs
-to align model input preparation with this agreed seven-field contract before
-training; these rows cannot be passed directly to the current twelve-input adapter.
-Keep the presentation-time cutoffs when building sequences.
+The LSTM now accepts the README inputs: the six numeric summaries at each sequence
+step and the concept ID through a train-only embedding. IDs are categorical; their
+numeric size does not mean that one concept is harder than another. Response times
+are scaled with `log1p(milliseconds / 1000)` and counts with `log1p(count)`. Accuracy
+values stay between zero and one. No label, extra subject input, or target answer
+is added to the numeric inputs.
+
+`StudyDataset` reads the seven-field target export and its original source events.
+Its sequence contains previous question-time summaries whose answers were
+available strictly before the current question, followed by the current concept
+summary. For a multi-tag past question, Charlie's adapter averages the six summary
+values across its tags and embeds all its tag IDs. The current target retains its
+own concept summary and ID. The sequence length defaults to 50, including the current row.
+Cold starts have a single row. The original source files supply availability
+because the target export stores presentation times and safe history references.
+
+From the repository root, start training with:
+
+```sh
+PYTHONPATH=src .venv/bin/python -m ece539_adaptive_study_g17.prediction.train_lstm \
+  --dataset-dir data/prepared/ednet-1000-readme-targets \
+  --output data/models/lstm-readme.pt \
+  --epochs 10 --batch-size 32 --max-length 50
+```
+
+The command trains on `train`, evaluates on `validation`, and saves a checkpoint.
+Test learners remain held out. The output filename must not already exist.
+The default device is CPU; `--device` selects another device supported by your
+PyTorch installation. If the dataset was copied from another computer, supply
+`--source-dir` pointing to the converted source dataset containing the three source
+JSONL files and its manifest. Keep `num_workers=0` if making your own DataLoader;
+this simple streaming dataset starts a fresh pass each epoch. The wrapper calls
+Charlie's merged `load_samples()` directly; it does not replace the model or build
+a competing sequence format. His loader holds samples for one learner in memory.
+
+For a quick connection check, add `--epochs 2 --max-samples 32 --max-length 8` and
+use a different output name. The sample cap applies to both train and validation.
+This is a small prefix of each split, not a representative model evaluation.
+The old twelve-input checkpoint and Python sample-building API are incompatible
+with this seven-field version. The updated teammate checks on main describe the current six-summary adapter.
+No test files were changed and no pytest dependency was installed here.
+
+A checkpoint contains weights, model configuration, vocabulary, input field order,
+sequence length, training losses, and validation metrics. It does not include the
+optimizer state for resuming training. Reload a checkpoint you created with:
+
+```python
+import torch
+from ece539_adaptive_study_g17.prediction.lstm_model import LSTMErrorModel
+
+checkpoint = torch.load("data/models/lstm-readme.pt", map_location="cpu", weights_only=True)
+model = LSTMErrorModel(**checkpoint["model_config"])
+model.load_state_dict(checkpoint["model_state_dict"])
+model.eval()
+```
+
+Use its saved concept vocabulary and the same `feature_row` scaling for inference.
+Unknown concepts map to zero. App controllers and the study UI are not needed for
+this training command. Runtime controller integration remains separate work.
 
 ## Local dataset
 
@@ -136,7 +189,9 @@ The seed-539 sample contains 1,000 of the archive's 784,309 learners:
 | Test | 150 | 12,729 | 28,024 |
 
 There were 84 exclusions: 26 untagged questions and 58 blank answers.
-The full archive has not been converted and no model has been trained here.
+The full archive has not been converted. Training uses the prepared 1,000-learner
+subset; the baseline below covers that subset's complete training and validation
+splits. It does not establish performance on the full EdNet archive or short answers.
 The older local exports may contain file hashes and extra metadata. New exports
 omit those details; question records, features, labels, and database rows are unchanged.
 
@@ -149,3 +204,42 @@ The current export is `ednet-1000-readme-targets` (format version 4). Older
 `ednet-1000-targets` rows contain six summary fields with a separate concept ID;
 the new export includes that numeric ID inside the seven-field `features` object.
 The source question records and per-learner databases are unchanged.
+
+## Latest integration and baseline — December 2, 2026
+
+Pulled team main through `881ef68` (including Charlie's `lstm-six` update and the
+completed database controller). The teammate's `lstm_data.py` and `lstm_model.py`
+are kept unchanged. `StudyDataset` in `train_lstm.py` connects the extractor's files
+to his `load_samples()` and reopens them each epoch. The training command adds
+metadata checks, progress reporting, validation, and checkpoint saving. Previous
+local integration work was backed up before pulling the newer model.
+
+The latest raw-CSV example completed the full database → extractor → teammate
+loader path. A two-epoch smoke run also saved a reloadable checkpoint. One complete
+baseline epoch then ran with seed 539, batch size 128, maximum sequence length 50,
+and no sample cap:
+
+| Measure | Result |
+| --- | ---: |
+| Training concept targets | 235,092 |
+| Validation concept targets | 65,521 |
+| Weighted training loss | 0.6172 |
+| Weighted validation loss | 0.5617 |
+| Weighted validation accuracy | 72.48% |
+| Always-correct validation accuracy | 72.39% |
+| Constant training-error-rate validation loss | 0.5961 |
+
+The checkpoint is `data/models/lstm-ednet-baseline-20261202.pt`. Its weights were
+reloaded successfully for prediction. Metrics weight each source question equally
+across its tags. Validation accuracy is only slightly above the majority baseline;
+this is a working initial model, not a tuned final result. The lower validation
+log loss is encouraging, but short-answer transfer and concept-ranking quality
+remain unevaluated. Test learners were not used for this run. No test files were
+changed and no pytest dependency was installed.
+
+Checkpoint format 2 records Charlie's merged sequence policy. Start a fresh run
+using the command above to try additional epochs; checkpoints do not store
+optimizer state, so the command does not resume the baseline automatically.
+
+For the run settings, measured results, baseline comparisons, and limitations, see
+[the initial training report](INITIAL_TRAINING_REPORT.md).

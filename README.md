@@ -104,3 +104,9 @@ Dataset organization and conversion (Aniketh Kancherla): see
 [TRAINING_DATA.md](docs/TRAINING_DATA.md) for EdNet downloads, shared SQLite
 storage, learner splits, and the seven-field README target export with separate labels
 and safe history cutoffs.
+
+Training can run independently of the app controllers. See the training command in
+[TRAINING_DATA.md](docs/TRAINING_DATA.md#train-the-lstm).
+
+The first full-subset training run is documented in
+[INITIAL_TRAINING_REPORT.md](docs/INITIAL_TRAINING_REPORT.md).
