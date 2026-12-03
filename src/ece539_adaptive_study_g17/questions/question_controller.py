@@ -19,7 +19,7 @@
 # - Quentin Schultz
 # - Ella Wulf
 #
-# This file header was last modified 2 Dec 2026.
+# This file header was last modified 3 Dec 2026.
 """Management of the questioning system.
 
 The controller runs one ask-answer-update loop:
@@ -104,11 +104,8 @@ class QuestionController:
 
         """
         candidates = self._database.get_concepts_for_selection()
-        attempts = self._database.get_attempt_history()
-        now_ms = self._clock_ms()
         while candidates:
-            concept_id = self._selector.select_concept(candidates, attempts, now_ms)
-            concept = self._database.get_concept_by_id(concept_id)
+            concept = self._selector.select_concept(candidates)
             facts = [fact for fact in concept.facts if _usable_text(fact)]
             if len(facts) >= 2:  # noqa: PLR2004
                 answer_fact = self._rng.choice(facts)
@@ -121,11 +118,11 @@ class QuestionController:
                 self._current = question
                 self._asked_at_ms = self._clock_ms()
                 return question
-            candidates = [c for c in candidates if c.concept_id != concept_id]
+            candidates = [c for c in candidates if c.concept_id != concept.id]
         msg = "No concept has at least two text facts to build a question from."
         raise ValueError(msg)
 
-    def get_quesiton_text(self, question: Question) -> str:
+    def get_question_text(self, question: Question) -> str:
         """Have the language model phrase the question.
 
         The response timer restarts here, so model latency isn't counted against
