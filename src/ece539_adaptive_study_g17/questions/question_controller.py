@@ -17,14 +17,50 @@
 # Authors of this file:
 #
 # - Quentin Schultz
+# - Ella Wulf
 #
-# This file header was last modified 1 Dec 2026.
-"""Management of the questioning system."""
+# This file header was last modified 3 Dec 2026.
+"""Management of the questioning system.
 
+The controller runs one ask-answer-update loop:
+
+1. `select_next_question` has the LSTM `ConceptSelector` choose the concept the
+   learner is most likely to get wrong, then picks one of that concept's facts
+   as the answer and keeps the rest as context.
+2. `get_question_text` has the Qwen generator phrase the question.
+3. `accept_question_answer` has Qwen grade the response, then stores the attempt
+   (correctness and response time) so the next LSTM prediction sees it.
+"""
+
+import random
+import time
+from collections.abc import Callable
+
+from ece539_adaptive_study_g17.database.concept import BLANK_CHARACTERS
 from ece539_adaptive_study_g17.database.database_controller import DatabaseController
+from ece539_adaptive_study_g17.database.fact import Fact
+from ece539_adaptive_study_g17.database.field import DataType
 from ece539_adaptive_study_g17.questions.answer import Answer
-from ece539_adaptive_study_g17.questions.language_model_interface import AnswerResult
-from ece539_adaptive_study_g17.questions.question import Question
+from ece539_adaptive_study_g17.questions.concept_selector import ConceptSelector
+from ece539_adaptive_study_g17.questions.language_model_interface import (
+    AnswerResult,
+    LanguageModelInterface,
+)
+from ece539_adaptive_study_g17.questions.question import Question, ShortAnswerQuestion
+from ece539_adaptive_study_g17.questions.qwen_generator import QwenQuestionGenerator
+
+
+def _usable_text(fact: Fact) -> bool:
+    """Return if a fact holds non-blank text the language model can read."""
+    return (
+        fact.field_column.data_type != DataType.Image
+        and fact.value_str is not None
+        and fact.value_str.strip(BLANK_CHARACTERS) != ""
+    )
+
+
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
 
 
 class NoValidConceptsError(Exception):
@@ -41,22 +77,87 @@ class NoValidConceptsError(Exception):
 class QuestionController:
     """Manages the questioning system."""
 
-    def __init__(self, database_controller: DatabaseController) -> None:
-        """Create a question controller."""
-        raise NotImplementedError  # TODO
+    def __init__(
+        self,
+        database_controller: DatabaseController,
+        concept_selector: ConceptSelector,
+        language_model: LanguageModelInterface | None = None,
+        clock_ms: Callable[[], int] = _now_ms,
+        rng: random.Random | None = None,
+    ) -> None:
+        """Create a question controller.
 
-    def select_next_question(self) -> tuple[Question, str]:
-        """Select the next question the user should see.
-
-        Returns:
-            The question, and the text to show the user for it.
-
-        Raises:
-            NoValidConceptsError: If no concept is valid enough to question on.
+        Args:
+            database_controller: Source of concepts and sink for attempts.
+            concept_selector: The trained LSTM selector.
+            language_model: Phrases questions and grades answers; defaults to the
+                local Qwen server.
+            clock_ms: Current time in milliseconds.
+            rng: Random source for choosing which fact to ask for.
 
         """
-        raise NotImplementedError  # TODO
+        self._database = database_controller
+        self._selector = concept_selector
+        self._language_model = language_model or QwenQuestionGenerator()
+        self._clock_ms = clock_ms
+        self._rng = rng or random.Random()
+        self._current: Question | None = None
+        self._asked_at_ms = 0
+
+    def select_next_question(self) -> Question:
+        """Select the next question the user should see.
+
+        Concepts with fewer than two text facts are skipped, since a question
+        needs one fact to ask for and at least one to give as context.
+
+        Raises:
+            ValueError: If no stored concept can make a question.
+
+        """
+        candidates = self._database.get_concepts_for_selection()
+        while candidates:
+            concept = self._selector.select_concept(candidates)
+            facts = [fact for fact in concept.facts if _usable_text(fact)]
+            if len(facts) >= 2:  # noqa: PLR2004
+                answer_fact = self._rng.choice(facts)
+                question = Question(
+                    concept=concept,
+                    context_facts=[fact for fact in facts if fact is not answer_fact],
+                    answer_fact=answer_fact,
+                    type=ShortAnswerQuestion(),
+                )
+                self._current = question
+                self._asked_at_ms = self._clock_ms()
+                return question
+            candidates = [c for c in candidates if c.concept_id != concept.id]
+        msg = "No concept has at least two text facts to build a question from."
+        raise ValueError(msg)
+
+    def get_question_text(self, question: Question) -> str:
+        """Have the language model phrase the question.
+
+        The response timer restarts here, so model latency isn't counted against
+        the learner
+        """
+        text = self._language_model.get_question_text(question)
+        if question is self._current:
+            self._asked_at_ms = self._clock_ms()
+        return text
 
     def accept_question_answer(self, answer: Answer) -> AnswerResult:
-        """Accept the answer to a question and update data correspondingly."""
-        raise NotImplementedError  # TODO
+        """Grade the answer and store the attempt for the next prediction."""
+        question = answer.question()
+        answered_at_ms = self._clock_ms()
+        if question is self._current:
+            asked_at_ms = self._asked_at_ms
+            self._current = None
+        else:
+            asked_at_ms = answered_at_ms  # unknown start; record zero time
+        result = self._language_model.evaluate_question_answer(answer)
+        self._database.add_attempt(
+            concept_id=question.concept.id,
+            timestamp_ms=answered_at_ms,
+            response_time_ms=max(0, answered_at_ms - asked_at_ms),
+            was_correct=result.is_correct,
+        )
+        return result

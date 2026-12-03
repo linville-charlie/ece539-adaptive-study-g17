@@ -19,7 +19,7 @@
 # - Quentin Schultz
 # - Ella Wulf
 #
-# This file header was last modified 1 Dec 2026.
+# This file header was last modified 2 Dec 2026.
 """Interact with the local sqlite database using `sqlalchemy`."""
 
 import sqlite3
@@ -327,6 +327,21 @@ class DatabaseController:
             )
             session.add(attempt)
         return attempt
+
+    def get_attempt_history(self) -> list[Attempt]:
+        """Return every attempt on a valid concept, oldest first.
+
+        The concept selector replays this to build the LSTM's input sequence.
+        """
+        with self._transaction() as session:
+            return list(
+                session.scalars(
+                    select(Attempt)
+                    .join(Concept)
+                    .where(Concept.valid)
+                    .order_by(Attempt.timestamp_ms, Attempt.id)
+                ).all()
+            )
 
     @staticmethod
     def _check_fact_value(
