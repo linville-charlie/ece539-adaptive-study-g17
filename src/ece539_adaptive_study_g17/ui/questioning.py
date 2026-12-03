@@ -162,7 +162,9 @@ class QuestioningUIComponent(ttk.Frame):
 
     def ensure_question(self) -> None:
         """Ask for a question unless one is already on screen."""
-        if self._question is None or self._no_concepts:
+        if self._no_concepts:
+            self.refresh()
+        elif self._question is None:
             self.show_next_question()
 
     def refresh(self) -> None:
