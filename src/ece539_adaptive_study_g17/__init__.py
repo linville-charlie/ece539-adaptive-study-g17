@@ -28,6 +28,8 @@ This is a Neural Network-powered study assistant that tries to guess which facts
 you're most likely to get wrong to help you learn them more effectively.
 """
 
+from ece539_adaptive_study_g17.questions.concept_selector import ConceptSelector
+
 
 def main() -> None:
     """Run the program."""
@@ -51,10 +53,20 @@ def main() -> None:
     if not db_file.exists():
         db_file.parent.mkdir(parents=True)
 
+    concept_selector_file = (
+        platformdirs.user_data_path("Adaptive Study", "ECE/CS/MS 359 Group 17")
+        / "local_selector.pth"
+    )
+    if not concept_selector_file.exists():
+        concept_selector_file.parent.mkdir(parents=True)
+
     engine = create_engine("sqlite:///" + str(db_file))
 
     database_controller = DatabaseController(engine)
-    question_controller = QuestionController(database_controller=database_controller)
+    concept_selector = ConceptSelector(concept_selector_file)
+    question_controller = QuestionController(
+        database_controller=database_controller, concept_selector=concept_selector
+    )
     ui_app = UIApp(
         question_controller=question_controller, database_controller=database_controller
     )

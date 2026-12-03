@@ -23,6 +23,7 @@
 
 from ece539_adaptive_study_g17.database.database_controller import DatabaseController
 from ece539_adaptive_study_g17.questions.answer import Answer
+from ece539_adaptive_study_g17.questions.concept_selector import ConceptSelector
 from ece539_adaptive_study_g17.questions.language_model_interface import AnswerResult
 from ece539_adaptive_study_g17.questions.question import Question
 
@@ -30,7 +31,9 @@ from ece539_adaptive_study_g17.questions.question import Question
 class QuestionController:
     """Manages the questioning system."""
 
-    def __init__(self, database_controller: DatabaseController) -> None:
+    def __init__(
+        self, database_controller: DatabaseController, concept_selector: ConceptSelector
+    ) -> None:
         """Create a question controller."""
         raise NotImplementedError  # TODO
 
