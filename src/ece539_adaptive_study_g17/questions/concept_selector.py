@@ -35,7 +35,7 @@ class ConceptSelector:
         """Create a question selector, or load a pre-existing one."""
         raise NotImplementedError  # TODO
 
-    def select_concept(self, concept_eval_data: list[ConceptEvaluationData]) -> Concept:
+    def select_concept(self, concept_eval_data: list[ConceptEvaluationData]) -> int:
         """Select a concept to build a question around."""
         raise NotImplementedError  # TODO
 
