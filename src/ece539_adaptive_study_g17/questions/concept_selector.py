@@ -23,7 +23,7 @@
 
 from pathlib import Path
 
-from ece539_adaptive_study_g17.database.concept import Concept, ConceptEvaluationData
+from ece539_adaptive_study_g17.database.concept import ConceptEvaluationData
 
 
 class ConceptSelector:
