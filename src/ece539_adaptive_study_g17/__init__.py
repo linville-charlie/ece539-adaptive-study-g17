@@ -28,6 +28,8 @@ This is a Neural Network-powered study assistant that tries to guess which facts
 you're most likely to get wrong to help you learn them more effectively.
 """
 
+from ece539_adaptive_study_g17.questions.concept_selector import ConceptSelector
+
 
 def main() -> None:
     """Run the program."""
@@ -53,8 +55,10 @@ def main() -> None:
 
     engine = create_engine("sqlite:///" + str(db_file))
 
+    concept_selector = ConceptSelector()
+
     database_controller = DatabaseController(engine)
-    question_controller = QuestionController(database_controller=database_controller)
+    question_controller = QuestionController(database_controller, concept_selector)
     ui_app = UIApp(
         question_controller=question_controller, database_controller=database_controller
     )

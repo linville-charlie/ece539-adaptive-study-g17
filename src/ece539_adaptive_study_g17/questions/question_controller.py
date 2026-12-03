@@ -116,7 +116,8 @@ class QuestionController:
         """
         candidates = self._database.get_concepts_for_selection()
         while candidates:
-            concept = self._selector.select_concept(candidates)
+            concept_id = self._selector.select_concept(candidates)
+            concept = self._database.get_concept_by_id(concept_id)
             facts = [fact for fact in concept.facts if _usable_text(fact)]
             if len(facts) >= 2:  # noqa: PLR2004
                 answer_fact = self._rng.choice(facts)
@@ -129,7 +130,7 @@ class QuestionController:
                 self._current = question
                 self._asked_at_ms = self._clock_ms()
                 return question
-            candidates = [c for c in candidates if c.concept_id != concept.id]
+            candidates = [c for c in candidates if c.concept_id != concept_id]
         msg = "No concept has at least two text facts to build a question from."
         raise ValueError(msg)
 

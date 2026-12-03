@@ -178,10 +178,12 @@ class QuestioningUIComponent(ttk.Frame):
     def show_next_question(self) -> None:
         """Ask the controller for the next question and display it."""
         try:
-            question, text = self._question_controller.select_next_question()
+            question = self._question_controller.select_next_question()
         except NoValidConceptsError:
             self._show_no_concepts_message()
             return
+
+        text = self._question_controller.get_question_text(question)
 
         self._question = question
         self._asked_count += 1
