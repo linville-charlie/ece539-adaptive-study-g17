@@ -17,7 +17,7 @@ generation.
 
 - [ ] Develop non-neural components
 - [ ] Write unit tests for components
-- [ ] Train primary model
+- [X] Train primary model
 
 ### Integration and Testing (Nov. 23 - Nov. 29)
 
@@ -109,4 +109,5 @@ Training can run independently of the app controllers. See the training command 
 [TRAINING_DATA.md](docs/TRAINING_DATA.md#train-the-lstm).
 
 The first full-subset training run is documented in
-[INITIAL_TRAINING_REPORT.md](docs/INITIAL_TRAINING_REPORT.md).
+[INITIAL_TRAINING_REPORT.md](docs/INITIAL_TRAINING_REPORT.md). The final EdNet
+comparison is in [TRAINING_DATA.md](docs/TRAINING_DATA.md).

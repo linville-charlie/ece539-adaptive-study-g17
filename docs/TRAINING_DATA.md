@@ -189,9 +189,9 @@ The seed-539 sample contains 1,000 of the archive's 784,309 learners:
 | Test | 150 | 12,729 | 28,024 |
 
 There were 84 exclusions: 26 untagged questions and 58 blank answers.
-The full archive has not been converted. Training uses the prepared 1,000-learner
-subset; the baseline below covers that subset's complete training and validation
-splits. It does not establish performance on the full EdNet archive or short answers.
+The full archive has not been converted. The initial baseline below uses this
+1,000-learner subset. The final comparison at the end uses 5,000 learners with
+at least 20 answered questions. Neither run measures short-answer performance.
 The older local exports may contain file hashes and extra metadata. New exports
 omit those details; question records, features, labels, and database rows are unchanged.
 
@@ -200,7 +200,7 @@ omit those details; question records, features, labels, and database rows are un
 on success the completed output is moved out first. This prevents incomplete
 results from being mistaken for a finished dataset.
 
-The current export is `ednet-1000-readme-targets` (format version 4). Older
+The initial export is `ednet-1000-readme-targets` (format version 4). Older
 `ednet-1000-targets` rows contain six summary fields with a separate concept ID;
 the new export includes that numeric ID inside the seven-field `features` object.
 The source question records and per-learner databases are unchanged.
@@ -243,3 +243,49 @@ optimizer state, so the command does not resume the baseline automatically.
 
 For the run settings, measured results, baseline comparisons, and limitations, see
 [the initial training report](INITIAL_TRAINING_REPORT.md).
+
+## Final EdNet model comparison — December 3, 2026
+
+We shuffled the sorted KT1 learner filenames with seed 539, then took the first
+5,000 learners with at least 20 nonblank answers. The existing preparation
+commands converted them and split learners 70/15/15:
+
+| Split | Learners | Questions | Concept targets |
+| --- | ---: | ---: | ---: |
+| Train | 3,500 | 960,330 | 2,288,412 |
+| Validation | 750 | 218,465 | 505,249 |
+| Test | 750 | 228,989 | 527,821 |
+
+Both models used these same splits and targets. Multi-tag questions had one
+target per tag with weight `1 / tag count`, so each question contributed a total
+weight of one. Only answers available before the target question entered its
+history. Training used seed 539, batch size 128, learning rate 0.001, and a
+sequence limit of 50. We chose checkpoints by validation AUROC, then evaluated
+the test learners once.
+
+The LSTM used 32 hidden units and an 8-dimensional concept embedding, with up
+to 49 earlier question summaries and the current target. DKT used a 32-unit
+LSTM with 0.1 dropout and up to 50 earlier tag-answer pairs. DKT used a zero-ID
+start step when no earlier answer was available.
+
+| Split | Model | AUROC | Binary cross entropy | Accuracy |
+| --- | --- | ---: | ---: | ---: |
+| Validation | Our LSTM, epoch 5 | 0.6511 | 0.6034 | 68.53% |
+| Validation | pyKT DKT, epoch 2 | 0.6411 | 0.6063 | 68.43% |
+| Test | Our LSTM, epoch 5 | 0.6469 | 0.6098 | 67.77% |
+| Test | pyKT DKT, epoch 2 | 0.6358 | 0.6123 | 67.73% |
+
+Always predicting correct would have reached 66.12% test accuracy. The LSTM
+checkpoint is in `models/lstm-ednet-5000-5epochs.pt`; it contains inference
+weights, configuration, and the training concept vocabulary, without raw EdNet
+data. The first three LSTM epochs used the existing trainer. Epochs four and
+five continued the saved weights with a fresh Adam optimizer because the
+original checkpoint did not save optimizer state.
+
+The baseline used the [pyKT DKT model](https://github.com/pykt-team/pykt-toolkit/blob/ccbaf37b07e3e7ff7b2415475b2faacb967d54ea/pykt/models/dkt.py)
+with a small adapter for our data, rather than pyKT's full training pipeline.
+DKT read earlier skill-answer pairs; our LSTM read the six history summaries
+and concept IDs. The current LSTM has response-time summaries but no explicit
+time-gap input. These results measure EdNet answer prediction, not the quality
+of Qwen-generated questions or grading of short answers. The app's concept
+selector still needs to load and use the checkpoint.
