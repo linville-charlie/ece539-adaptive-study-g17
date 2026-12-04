@@ -25,6 +25,9 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
+import time
 from typing import TYPE_CHECKING, Protocol, cast
 from urllib.request import Request, urlopen
 
@@ -35,6 +38,8 @@ if TYPE_CHECKING:
     from ece539_adaptive_study_g17.database.fact import Fact
     from ece539_adaptive_study_g17.questions.answer import Answer
     from ece539_adaptive_study_g17.questions.question import Question
+
+DEFAULT_HOST = "http://127.0.0.1:11434"
 
 
 class _QuestionData(Protocol):
@@ -49,12 +54,68 @@ class QwenQuestionGenerator:
 
     def __init__(
         self,
-        host: str = "http://127.0.0.1:8080",
+        host: str = DEFAULT_HOST,
         model: str = "qwen3:8b-q4_K_M",
     ) -> None:
-        """Connect to a local OpenAI-compatible Qwen server."""
+        """Connect to Ollama's OpenAI-compatible local API."""
         self.host = host.rstrip("/")
         self.model = model
+        self._server: subprocess.Popen | None = None
+
+    def _server_ready(self) -> bool:
+        try:
+            with urlopen(f"{self.host}/api/version", timeout=1):
+                return True
+        except OSError:
+            return False
+
+    def _check_model(self) -> None:
+        with urlopen(f"{self.host}/api/tags", timeout=5) as response:
+            models = json.load(response)["models"]
+        if self.model not in {model["name"] for model in models}:
+            message = f"Qwen is not installed. Run: ollama pull {self.model}"
+            raise RuntimeError(message)
+
+    def start(self) -> None:
+        """Start local Ollama if needed and check that Qwen is installed."""
+        if self.host != DEFAULT_HOST:
+            return  # A custom server is managed outside this app.
+        if not self._server_ready():
+            ollama = shutil.which("ollama")
+            if ollama is None:
+                message = "Install Ollama to run the local Qwen model."
+                raise RuntimeError(message)
+            self._server = subprocess.Popen(
+                [ollama, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            for _ in range(50):
+                if self._server_ready() or self._server.poll() is not None:
+                    break
+                time.sleep(0.2)
+            if not self._server_ready():
+                self.stop()
+                message = "Ollama did not start."
+                raise RuntimeError(message)
+        try:
+            self._check_model()
+        except Exception:
+            self.stop()
+            raise
+
+    def stop(self) -> None:
+        """Stop Ollama only when this app started its server process."""
+        server = self._server
+        self._server = None
+        if server is None or server.poll() is not None:
+            return
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
 
     def _complete(self, prompt: str) -> str:
         data = json.dumps(
