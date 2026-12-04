@@ -41,6 +41,14 @@ class AnswerResult:
 class LanguageModelInterface(Protocol):
     """Generate a short-answer question and grade its response."""
 
+    def start(self) -> None:
+        """Make the model available before the app opens."""
+        ...
+
+    def stop(self) -> None:
+        """Release a model server started by the app."""
+        ...
+
     def get_question_text(self, question: Question) -> str:
         """Return question text for the selected concept."""
         ...

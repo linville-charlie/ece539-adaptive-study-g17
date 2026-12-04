@@ -32,6 +32,11 @@ generation.
 
 ## Concepts and Question Generation
 
+Install [Ollama](https://ollama.com/download) and run
+`ollama pull qwen3:8b-q4_K_M` once on the computer running the app. The app starts
+the local Ollama server when needed and stops it on exit if it started it. An
+already-running Ollama server is left running.
+
 The User is expected to input various 'concepts' they wish to study into the
 project. Each concept is an entry in a user-defined 'field', or a table of
 entries with a specific, user-defined schema. Concepts represent linked data;
