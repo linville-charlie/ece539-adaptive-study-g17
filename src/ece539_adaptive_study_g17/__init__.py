@@ -18,8 +18,9 @@
 #
 # - Quentin Schultz
 # - Aniketh Kancherla
+# - Charlie Linville
 #
-# This file header was last modified 27 Nov 2026.
+# This file header was last modified 3 Dec 2026.
 """Adaptive Study.
 
 A project for UW-Madison's CS 539 _Intro to Artificial Neural Networks_ class.
@@ -27,6 +28,8 @@ A project for UW-Madison's CS 539 _Intro to Artificial Neural Networks_ class.
 This is a Neural Network-powered study assistant that tries to guess which facts
 you're most likely to get wrong to help you learn them more effectively.
 """
+
+from ece539_adaptive_study_g17.questions.concept_selector import ConceptSelector
 
 
 def main() -> None:
@@ -42,6 +45,9 @@ def main() -> None:
     from ece539_adaptive_study_g17.questions.question_controller import (
         QuestionController,
     )
+    from ece539_adaptive_study_g17.questions.qwen_generator import (
+        QwenQuestionGenerator,
+    )
     from ece539_adaptive_study_g17.ui.ui_app import UIApp
 
     db_file = (
@@ -49,16 +55,26 @@ def main() -> None:
         / "adaptive_study_data.db"
     )
     if not db_file.exists():
-        db_file.parent.mkdir(parents=True)
+        db_file.parent.mkdir(parents=True, exist_ok=True)
 
     engine = create_engine("sqlite:///" + str(db_file))
 
+    concept_selector = ConceptSelector()
+
     database_controller = DatabaseController(engine)
-    question_controller = QuestionController(database_controller=database_controller)
-    ui_app = UIApp(
-        question_controller=question_controller, database_controller=database_controller
-    )
-    ui_app.run()
+    language_model = QwenQuestionGenerator()
+    language_model.start()
+    try:
+        question_controller = QuestionController(
+            database_controller, concept_selector, language_model=language_model
+        )
+        ui_app = UIApp(
+            question_controller=question_controller,
+            database_controller=database_controller,
+        )
+        ui_app.run()
+    finally:
+        language_model.stop()
 
 
 if __name__ == "__main__":

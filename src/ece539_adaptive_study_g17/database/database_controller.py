@@ -26,7 +26,7 @@ import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from sqlalchemy import Engine, event, func, select
+from sqlalchemy import Engine, delete, event, func, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.interfaces import ORMOption
 from sqlalchemy.pool import ConnectionPoolEntry
@@ -99,6 +99,22 @@ class DatabaseController:
         with self._transaction() as session:
             return session.get_one(Field, field_id, options=_FIELD_LOAD_OPTIONS)
 
+    def get_fields(self) -> list[Field]:
+        """Return every field, with its columns, ordered by name."""
+        with self._transaction() as session:
+            return list(
+                session.scalars(
+                    select(Field).options(_FIELD_COLUMNS_LOAD).order_by(Field.name)
+                ).all()
+            )
+
+    def rename_field(self, field_id: int, name: str) -> Field:
+        """Rename a field and return it."""
+        with self._transaction() as session:
+            field = session.get_one(Field, field_id)
+            field.name = name
+        return self.get_field_by_id(field_id)
+
     def create_field_column(
         self,
         field_id: int,
@@ -128,6 +144,36 @@ class DatabaseController:
                 FieldColumn, field_column_id, options=_FIELD_COLUMN_LOAD_OPTIONS
             )
 
+    def update_field_column(
+        self,
+        field_column_id: int,
+        *,
+        name: str | None = None,
+        data_type: DataType | None = None,
+        enforce_uniqueness: bool | None = None,
+        required: bool | None = None,
+    ) -> FieldColumn:
+        """Change the settings of a field column and return it.
+
+        Only the settings that are given are changed.
+        """
+        with self._transaction() as session:
+            field_column = session.get_one(FieldColumn, field_column_id)
+            if name is not None:
+                field_column.name = name
+            if data_type is not None:
+                field_column.data_type = data_type
+            if enforce_uniqueness is not None:
+                field_column.enforce_uniqueness = enforce_uniqueness
+            if required is not None:
+                field_column.required = required
+        return self.get_field_column_by_id(field_column_id)
+
+    def delete_field_column(self, field_column_id: int) -> None:
+        """Delete a field column and the facts stored in it."""
+        with self._transaction() as session:
+            session.delete(session.get_one(FieldColumn, field_column_id))
+
     def create_concept(self, field_id: int) -> Concept:
         """Create a new concept in a field."""
         with self._transaction() as session:
@@ -148,6 +194,26 @@ class DatabaseController:
         """Return a Concept to for question generation and answer evaluation."""
         with self._transaction() as session:
             return session.get_one(Concept, id, options=_CONCEPT_LOAD_OPTIONS)
+
+    def get_concepts_for_field(self, field_id: int) -> list[Concept]:
+        """Return every concept in a field, with its facts, ordered by id."""
+        with self._transaction() as session:
+            return list(
+                session.scalars(
+                    select(Concept)
+                    .where(Concept.field_id == field_id)
+                    .options(*_CONCEPT_LOAD_OPTIONS)
+                    .order_by(Concept.id)
+                ).all()
+            )
+
+    def delete_concept(self, concept_id: int) -> None:
+        """Delete a concept together with its facts and attempts."""
+        with self._transaction() as session:
+            # A concept's facts are not an ORM cascade, and the foreign key is
+            # cascading in the schema rather than in the ORM's deletes.
+            session.execute(delete(Fact).where(Fact.concept_id == concept_id))
+            session.delete(session.get_one(Concept, concept_id))
 
     def get_concepts_for_selection(self) -> list[ConceptEvaluationData]:
         """Return data on all valid concepts for concept selection."""
@@ -206,6 +272,44 @@ class DatabaseController:
                 Fact, (concept_id, field_column_id), options=_FACT_LOAD_OPTIONS
             )
 
+    def update_fact(
+        self,
+        concept_id: int,
+        field_column_id: int,
+        value_str: str | None,
+        value_blob: bytes | None,
+    ) -> Fact:
+        """Change the value of an existing fact and return it.
+
+        Raises:
+            ValueError: If the value does not fit the column or the column's
+                uniqueness would be broken.
+
+        """
+        with self._transaction() as session:
+            fact = session.get_one(Fact, (concept_id, field_column_id))
+            field_column = session.get_one(FieldColumn, field_column_id)
+
+            self._check_fact_value(field_column, value_str, value_blob)
+            if field_column.enforce_uniqueness and self._value_taken(
+                session,
+                field_column_id,
+                value_str,
+                value_blob,
+                concept_id=concept_id,
+            ):
+                msg = f"Another concept already has this value in {field_column.name}."
+                raise ValueError(msg)
+
+            fact.value_str = value_str
+            fact.value_blob = value_blob
+        return self.get_fact(concept_id, field_column_id)
+
+    def delete_fact(self, concept_id: int, field_column_id: int) -> None:
+        """Delete the fact tied to the concept and field column."""
+        with self._transaction() as session:
+            session.delete(session.get_one(Fact, (concept_id, field_column_id)))
+
     def add_attempt(
         self,
         concept_id: int,
@@ -258,8 +362,13 @@ class DatabaseController:
         field_column_id: int,
         value_str: str | None,
         value_blob: bytes | None,
+        concept_id: int | None = None,
     ) -> bool:
-        """Return if another fact in the field column already has this value."""
+        """Return if another fact in the field column already has this value.
+
+        A fact belonging to `concept_id` is not counted, so a fact can be
+        updated to the value it already has.
+        """
         if value_str is None and value_blob is None:
             return False
         value_matches = (
@@ -270,4 +379,6 @@ class DatabaseController:
         duplicate = select(Fact.concept_id).where(
             Fact.field_column_id == field_column_id, value_matches
         )
+        if concept_id is not None:
+            duplicate = duplicate.where(Fact.concept_id != concept_id)
         return session.scalar(select(duplicate.exists())) or False

@@ -21,7 +21,9 @@
 # This file header was last modified 21 Nov 2026.
 """Uses the trained model to select the next question."""
 
-from ece539_adaptive_study_g17.database.concept import Concept, ConceptEvaluationData
+import random
+
+from ece539_adaptive_study_g17.database.concept import ConceptEvaluationData
 
 
 class ConceptSelector:
@@ -31,8 +33,8 @@ class ConceptSelector:
 
     def __init__(self) -> None:
         """Create a question selector."""
-        raise NotImplementedError  # TODO
+        # TODO raise NotImplementedError  # TODO
 
-    def select_concept(self, concept_eval_data: list[ConceptEvaluationData]) -> Concept:
+    def select_concept(self, concept_eval_data: list[ConceptEvaluationData]) -> int:
         """Select a concept to build a question around."""
-        raise NotImplementedError  # TODO
+        return random.choice(concept_eval_data).concept_id

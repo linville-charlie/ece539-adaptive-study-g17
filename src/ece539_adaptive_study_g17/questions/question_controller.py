@@ -63,6 +63,17 @@ def _now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
+class NoValidConceptsError(Exception):
+    """Raised when no valid concept exists to build a question from."""
+
+    def __init__(self) -> None:
+        """Explain why no question could be made."""
+        super().__init__(
+            "There are no valid concepts to ask a question about. "
+            "Add concepts in the data page first."
+        )
+
+
 class QuestionController:
     """Manages the questioning system."""
 
@@ -105,7 +116,8 @@ class QuestionController:
         """
         candidates = self._database.get_concepts_for_selection()
         while candidates:
-            concept = self._selector.select_concept(candidates)
+            concept_id = self._selector.select_concept(candidates)
+            concept = self._database.get_concept_by_id(concept_id)
             facts = [fact for fact in concept.facts if _usable_text(fact)]
             if len(facts) >= 2:  # noqa: PLR2004
                 answer_fact = self._rng.choice(facts)
@@ -118,9 +130,9 @@ class QuestionController:
                 self._current = question
                 self._asked_at_ms = self._clock_ms()
                 return question
-            candidates = [c for c in candidates if c.concept_id != concept.id]
-        msg = "No concept has at least two text facts to build a question from."
-        raise ValueError(msg)
+            candidates = [c for c in candidates if c.concept_id != concept_id]
+        # msg = "No concept has at least two text facts to build a question from."
+        raise NoValidConceptsError()
 
     def get_question_text(self, question: Question) -> str:
         """Have the language model phrase the question.
