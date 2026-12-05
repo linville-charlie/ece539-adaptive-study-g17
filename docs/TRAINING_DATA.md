@@ -143,15 +143,18 @@ PYTHONPATH=src .venv/bin/python -m ece539_adaptive_study_g17.prediction.train_ls
   --epochs 10 --batch-size 32 --max-length 50
 ```
 
-The command trains on `train`, evaluates on `validation`, and saves a checkpoint.
+The command trains on `train`, evaluates on `validation` after every epoch, and
+saves the best validation-AUROC checkpoint. `--selection-metric loss` selects by
+validation loss instead; `--patience` stops after consecutive non-improving epochs.
 Test learners remain held out. The output filename must not already exist.
 The default device is CPU; `--device` selects another device supported by your
 PyTorch installation. If the dataset was copied from another computer, supply
 `--source-dir` pointing to the converted source dataset containing the three source
 JSONL files and its manifest. Keep `num_workers=0` if making your own DataLoader;
 this simple streaming dataset starts a fresh pass each epoch. The wrapper calls
-Charlie's merged `load_samples()` directly; it does not replace the model or build
-a competing sequence format. His loader holds samples for one learner in memory.
+Charlie's `load_samples()` interface directly. Mixed history keeps the existing
+sequence meaning; target-only history is optional. The loader caches one learner's
+summary rows and yields target tensors as needed.
 
 For a quick connection check, add `--epochs 2 --max-samples 32 --max-length 8` and
 use a different output name. The sample cap applies to both train and validation.
@@ -160,9 +163,11 @@ The old twelve-input checkpoint and Python sample-building API are incompatible
 with this seven-field version. The updated teammate checks on main describe the current six-summary adapter.
 No test files were changed and no pytest dependency was installed here.
 
-A checkpoint contains weights, model configuration, vocabulary, input field order,
-sequence length, training losses, and validation metrics. It does not include the
-optimizer state for resuming training. Reload a checkpoint you created with:
+New format-3 checkpoints contain weights, Adam optimizer state, random state,
+model configuration, vocabulary, input field order, sequence length, and validation
+history. `--resume` continues from the selected saved epoch with matching dataset
+and training settings. Older format-2 and inference-only partner checkpoints do
+not have optimizer state and cannot resume this way. Reload model weights with:
 
 ```python
 import torch
@@ -289,3 +294,17 @@ and concept IDs. The current LSTM has response-time summaries but no explicit
 time-gap input. These results measure EdNet answer prediction, not the quality
 of Qwen-generated questions or grading of short answers. The app's concept
 selector still needs to load and use the checkpoint.
+
+## December 5 training experiments
+
+The seven inputs and model architecture are unchanged. The new optional
+`--history-mode target` compares unmixed target-concept histories with the default
+`mixed` past-question format. Mixed-mode tensors are cached for speed without
+changing their values. Target-only checkpoints require matching history construction
+before app deployment; the default predictor still uses mixed history.
+
+Validation now includes AUROC, log loss, Brier score, and a majority-accuracy
+reference. A JSON report beside each local checkpoint logs all epochs; model
+selection does not load the test split. See
+[TRAINING_EXPERIMENTS.md](TRAINING_EXPERIMENTS.md) for the controlled comparison,
+data reconstruction, and resume behavior. Outputs remain ignored by Git.

@@ -17,18 +17,20 @@
 # Authors of this file:
 #
 # - Charlie Linville
+# - Aniketh Kancherla
 #
-# This file header was last modified 28 Nov 2026.
+# This file header was last modified 5 Dec 2026.
 """Prepare concept histories for the LSTM."""
 
 import json
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 from math import log1p
 from pathlib import Path
-from typing import Protocol, TypedDict, cast
+from typing import NotRequired, Protocol, TypedDict, cast
 
 import torch
 from torch.nn.utils.rnn import pad_sequence
@@ -61,6 +63,7 @@ class TargetRow(TypedDict):
     learner_id: str
     interaction_id: str
     embedding_concept_id: int
+    concept_id: NotRequired[str]
     prediction_timestamp_ms: int
     history_end_index: int
     features: dict[str, float]
@@ -135,50 +138,94 @@ class LSTMSample:
     weight: float
 
 
+def _iter_samples(
+    events: Sequence[SourceEvent],
+    targets: Sequence[TargetRow],
+    max_length: int = 50,
+    history_mode: str = "mixed",
+) -> Iterator[LSTMSample]:
+    """Cache numeric rows once per learner, then select safe history slices.
+
+    mixed preserves Charlie's averaged past-question summaries. target keeps each
+    concept's own past summaries without averaging unrelated tags. Neither mode
+    includes an answer available at or after the target presentation time.
+    """
+    if max_length < 1 or history_mode not in {"mixed", "target"}:
+        message = "use positive max_length and mixed or target history"
+        raise ValueError(message)
+    times = []
+    rows_by_event = defaultdict(list)
+    for target in targets:
+        rows_by_event[target["interaction_id"]].append(target)
+    histories = defaultdict(list)
+    for index, event in enumerate(events):
+        timestamp = event["timestamp_ms"]
+        if times and timestamp < times[-1]:
+            message = "source events must be sorted by answer availability"
+            raise ValueError(message)
+        times.append(timestamp)
+        rows = rows_by_event[event["interaction_id"]]
+        if history_mode == "mixed":
+            features = {}
+            for name in FEATURE_NAMES:
+                features[name] = sum(row["features"][name] for row in rows) / len(rows)
+            ids = tuple(row["embedding_concept_id"] for row in rows)
+            histories["mixed"].append((index, timestamp, feature_row(features), ids))
+        else:
+            for row in rows:
+                # Source tags distinguish unseen concepts even when both embed as zero.
+                tag = row.get("concept_id", str(row["embedding_concept_id"]))
+                histories[tag].append(
+                    (
+                        index,
+                        timestamp,
+                        feature_row(row["features"]),
+                        (row["embedding_concept_id"],),
+                    )
+                )
+    cached = {}
+    for tag, steps in histories.items():
+        cached[tag] = (
+            [step[0] for step in steps],
+            [step[1] for step in steps],
+            torch.stack([step[2] for step in steps]),
+            [step[3] for step in steps],
+        )
+    for target in targets:
+        tag = "mixed"
+        if history_mode == "target":
+            tag = target.get("concept_id", str(target["embedding_concept_id"]))
+        indices, timestamps, values, concept_ids = cached[tag]
+        end = min(
+            bisect_left(indices, target["history_end_index"]),
+            bisect_left(timestamps, target["prediction_timestamp_ms"]),
+        )
+        start = max(0, end - max_length + 1)
+        features = torch.cat(
+            (values[start:end], feature_row(target["features"]).unsqueeze(0))
+        )
+        past_ids = concept_ids[start:end]
+        tag_count = max((len(ids) for ids in past_ids), default=1)
+        ids = torch.zeros((len(features), tag_count), dtype=torch.long)
+        for index, tags in enumerate(past_ids):
+            ids[index, : len(tags)] = torch.tensor(tags)
+        yield LSTMSample(
+            features,
+            ids,
+            target["embedding_concept_id"],
+            float(target["label_error"]),
+            target["weight"],
+        )
+
+
 def make_samples(
     events: Sequence[SourceEvent],
     targets: Sequence[TargetRow],
     max_length: int = 50,
+    history_mode: str = "mixed",
 ) -> list[LSTMSample]:
-    """Use one learner's source events and six-feature training targets."""
-    targets_by_event = defaultdict(list)
-    for target in targets:
-        targets_by_event[target["interaction_id"]].append(target)
-
-    history = []
-    for event in events:
-        rows = targets_by_event[event["interaction_id"]]
-        features = {
-            name: sum(row["features"][name] for row in rows) / len(rows)
-            for name in FEATURE_NAMES
-        }
-        history.append(
-            HistoryStep(
-                features=features,
-                concept_ids=tuple(row["embedding_concept_id"] for row in rows),
-                timestamp_ms=event["timestamp_ms"],
-            )
-        )
-
-    samples = []
-    for target in targets:
-        end = target["history_end_index"]
-        features, ids = feature_sequence(
-            history[:end],
-            target["features"],
-            target["prediction_timestamp_ms"],
-            max_length,
-        )
-        samples.append(
-            LSTMSample(
-                features=features,
-                history_concept_ids=ids,
-                concept_id=target["embedding_concept_id"],
-                error=float(target["label_error"]),
-                weight=target["weight"],
-            )
-        )
-    return samples
+    """Keep the existing list interface for callers that need all learner samples."""
+    return list(_iter_samples(events, targets, max_length, history_mode))
 
 
 def _read_jsonl(path: Path) -> Iterator[dict]:
@@ -189,7 +236,10 @@ def _read_jsonl(path: Path) -> Iterator[dict]:
 
 
 def load_samples(
-    source_path: Path, target_path: Path, max_length: int = 50
+    source_path: Path,
+    target_path: Path,
+    max_length: int = 50,
+    history_mode: str = "mixed",
 ) -> Iterator[LSTMSample]:
     """Load prepared source and target JSONL one learner at a time."""
     source_groups = groupby(_read_jsonl(source_path), key=lambda row: row["learner_id"])
@@ -199,10 +249,11 @@ def load_samples(
     ):
         if source_id != target_id:
             raise ValueError("learner_id")
-        yield from make_samples(
+        yield from _iter_samples(
             cast(list[SourceEvent], list(events)),
             cast(list[TargetRow], list(targets)),
             max_length,
+            history_mode,
         )
 
 

@@ -111,3 +111,7 @@ Training can run independently of the app controllers. See the training command 
 The first full-subset training run is documented in
 [INITIAL_TRAINING_REPORT.md](docs/INITIAL_TRAINING_REPORT.md). The final EdNet
 comparison is in [TRAINING_DATA.md](docs/TRAINING_DATA.md).
+
+Continued training, learning-rate comparisons and unseen-concept evaluation
+(Aniketh Kancherla) are documented in
+[TRAINING_FOLLOWUP.md](docs/TRAINING_FOLLOWUP.md).
