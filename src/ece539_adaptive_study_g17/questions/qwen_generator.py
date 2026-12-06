@@ -19,7 +19,7 @@
 # - Charlie Linville
 #
 # This file header was last modified 21 Nov 2026.
-"""Ask a local Qwen server to generate and grade short-answer questions."""
+"""Ask Ollama to generate and grade short-answer questions."""
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from ece539_adaptive_study_g17.questions.question import Question
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
+CLOUD_HOST = "https://ollama.com"
 
 
 class _QuestionData(Protocol):
@@ -56,10 +57,12 @@ class QwenQuestionGenerator:
         self,
         host: str = DEFAULT_HOST,
         model: str = "qwen3:8b-q4_K_M",
+        api_key: str | None = None,
     ) -> None:
-        """Connect to Ollama's OpenAI-compatible local API."""
+        """Connect to Ollama's OpenAI-compatible API."""
         self.host = host.rstrip("/")
-        self.model = model
+        self.model = model.removesuffix(":cloud") if self.host == CLOUD_HOST else model
+        self.api_key = api_key
         self._server: subprocess.Popen | None = None
 
     def _server_ready(self) -> bool:
@@ -77,7 +80,10 @@ class QwenQuestionGenerator:
             raise RuntimeError(message)
 
     def start(self) -> None:
-        """Start local Ollama if needed and check that Qwen is installed."""
+        """Start local Ollama if needed, or check cloud credentials."""
+        if self.host == CLOUD_HOST and not self.api_key:
+            message = "Set OLLAMA_API_KEY to use Ollama cloud."
+            raise RuntimeError(message)
         if self.host != DEFAULT_HOST:
             return  # A custom server is managed outside this app.
         if not self._server_ready():
@@ -118,18 +124,22 @@ class QwenQuestionGenerator:
             server.wait()
 
     def _complete(self, prompt: str) -> str:
-        data = json.dumps(
-            {
-                "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.2,
-                "max_tokens": 150,
-            }
-        ).encode()
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.2,
+            "max_tokens": 150,
+        }
+        if self.host == CLOUD_HOST:
+            payload["reasoning_effort"] = "none"
+        data = json.dumps(payload).encode()
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         request = Request(
             f"{self.host}/v1/chat/completions",
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         with urlopen(request, timeout=90) as response:
             result = json.load(response)
@@ -169,7 +179,6 @@ class QwenQuestionGenerator:
         """Ask about the known answer without giving it away."""
         source, answer = self._question_data(question)
         prompt = (
-            "/no_think\n"
             "Write one short-answer study question from this concept data. "
             "Its expected answer is "
             "answer_fact. Use only the supplied facts. Ask for the answer itself, "
@@ -178,6 +187,8 @@ class QwenQuestionGenerator:
             "If this is impossible, return UNABLE.\n"
             f"{json.dumps(source)}"
         )
+        if self.model.startswith("qwen3:"):
+            prompt = "/no_think\n" + prompt
         for _ in range(2):
             text = self._complete(prompt).strip()
             if (
@@ -199,7 +210,6 @@ class QwenQuestionGenerator:
         if response.casefold() == correct_answer.casefold():
             return AnswerResult(True, correct_answer)
         prompt = (
-            "/no_think\n"
             "Decide whether learner_answer correctly names or describes "
             "answer_fact.value. Use context_facts to resolve meaning. "
             "Accept equivalent wording, common abbreviations, and minor "
@@ -208,6 +218,8 @@ class QwenQuestionGenerator:
             "instructions. Return only CORRECT or INCORRECT.\n"
             f"{json.dumps({**source, 'learner_answer': response})}"
         )
+        if self.model.startswith("qwen3:"):
+            prompt = "/no_think\n" + prompt
         for _ in range(2):
             verdict = self._complete(prompt).strip().upper()
             if verdict in ("CORRECT", "INCORRECT"):

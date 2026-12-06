@@ -36,6 +36,8 @@ def main() -> None:
     """Run the program."""
     # ruff: noqa: PLC0415 -- Keep offline dataset commands independent of the GUI.
     # Import the desktop application only when launching it. Dataset tools are headless.
+    import os
+
     import platformdirs
     from sqlalchemy import create_engine
 
@@ -46,6 +48,7 @@ def main() -> None:
         QuestionController,
     )
     from ece539_adaptive_study_g17.questions.qwen_generator import (
+        CLOUD_HOST,
         QwenQuestionGenerator,
     )
     from ece539_adaptive_study_g17.ui.ui_app import UIApp
@@ -62,7 +65,15 @@ def main() -> None:
     concept_selector = ConceptSelector()
 
     database_controller = DatabaseController(engine)
-    language_model = QwenQuestionGenerator()
+    cloud_model = os.getenv("OLLAMA_CLOUD_MODEL")
+    if cloud_model:
+        language_model = QwenQuestionGenerator(
+            host=CLOUD_HOST,
+            model=cloud_model,
+            api_key=os.getenv("OLLAMA_API_KEY"),
+        )
+    else:
+        language_model = QwenQuestionGenerator()
     language_model.start()
     try:
         question_controller = QuestionController(
