@@ -37,6 +37,11 @@ Install [Ollama](https://ollama.com/download) and run
 the local Ollama server when needed and stops it on exit if it started it. An
 already-running Ollama server is left running.
 
+To use Kimi K2.6 through Ollama's hosted API, set `OLLAMA_API_KEY` and
+`OLLAMA_CLOUD_MODEL=kimi-k2.6:cloud`. The app then uses the hosted model
+without starting a local Ollama server. Set the API key in the environment
+before launching the app; it is not stored in the project.
+
 The User is expected to input various 'concepts' they wish to study into the
 project. Each concept is an entry in a user-defined 'field', or a table of
 entries with a specific, user-defined schema. Concepts represent linked data;
