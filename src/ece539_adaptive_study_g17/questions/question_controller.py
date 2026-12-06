@@ -16,10 +16,11 @@
 #
 # Authors of this file:
 #
+# - Aniketh Kancherla
 # - Quentin Schultz
 # - Ella Wulf
 #
-# This file header was last modified 3 Dec 2026.
+# This file header was last modified 6 Dec 2026.
 """Management of the questioning system.
 
 The controller runs one ask-answer-update loop:
@@ -74,12 +75,14 @@ class NoValidConceptsError(Exception):
         )
 
 
-class LanguageModelError(Exception):
-    """Raised when the language model cannot handle question text."""
+class LanguageModelError(ValueError):
+    """Describe a retryable invalid language-model response."""
 
-    def __init__(self) -> None:
-        """Create a LanguageModelError."""
-        super().__init__()
+    def __init__(
+        self, message: str = "The language model could not handle this request."
+    ) -> None:
+        """Keep the UI branch's explicit error type and preserve a useful message."""
+        super().__init__(message)
 
 
 class QuestionController:
@@ -119,7 +122,7 @@ class QuestionController:
         needs one fact to ask for and at least one to give as context.
 
         Raises:
-            ValueError: If no stored concept can make a question.
+            NoValidConceptsError: If no stored concept can make a question.
 
         """
         candidates = self._database.get_concepts_for_selection()
@@ -150,8 +153,8 @@ class QuestionController:
         """
         try:
             text = self._language_model.get_question_text(question)
-        except ValueError as err:
-            raise LanguageModelError() from err
+        except ValueError as error:
+            raise LanguageModelError(str(error)) from error
         if question is self._current:
             self._asked_at_ms = self._clock_ms()
         return text
@@ -160,19 +163,23 @@ class QuestionController:
         """Grade the answer and store the attempt for the next prediction."""
         question = answer.question()
         answered_at_ms = self._clock_ms()
-        if question is self._current:
-            asked_at_ms = self._asked_at_ms
-            self._current = None
-        else:
-            asked_at_ms = answered_at_ms  # unknown start; record zero time
+        # Unknown questions have no timer; record zero response time for them.
+        asked_at_ms = self._asked_at_ms if question is self._current else answered_at_ms
         try:
             result = self._language_model.evaluate_question_answer(answer)
-        except ValueError as err:
-            raise LanguageModelError() from err
+        except (OSError, ValueError, RuntimeError) as error:
+            # Keep the current question retryable and exclude failed model latency.
+            if question is self._current:
+                self._asked_at_ms += max(0, self._clock_ms() - answered_at_ms)
+            if isinstance(error, ValueError):
+                raise LanguageModelError(str(error)) from error
+            raise
         self._database.add_attempt(
             concept_id=question.concept.id,
             timestamp_ms=answered_at_ms,
             response_time_ms=max(0, answered_at_ms - asked_at_ms),
             was_correct=result.is_correct,
         )
+        if question is self._current:
+            self._current = None
         return result
