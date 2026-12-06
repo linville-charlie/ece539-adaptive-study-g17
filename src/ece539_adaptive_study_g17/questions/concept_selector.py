@@ -21,7 +21,9 @@
 # This file header was last modified 21 Nov 2026.
 """Uses the trained model to select the next question."""
 
-from ece539_adaptive_study_g17.database.concept import Concept, ConceptEvaluationData
+from pathlib import Path
+
+from ece539_adaptive_study_g17.database.concept import ConceptEvaluationData
 
 
 class ConceptSelector:
@@ -29,10 +31,14 @@ class ConceptSelector:
 
     # TODO This should be a mock class until we can hook in the model.
 
-    def __init__(self) -> None:
-        """Create a question selector."""
+    def __init__(self, concept_selector_file: Path) -> None:
+        """Create a question selector, or load a pre-existing one."""
         raise NotImplementedError  # TODO
 
-    def select_concept(self, concept_eval_data: list[ConceptEvaluationData]) -> Concept:
+    def select_concept(self, concept_eval_data: list[ConceptEvaluationData]) -> int:
         """Select a concept to build a question around."""
+        raise NotImplementedError  # TODO
+
+    def __del__(self) -> None:
+        """Save any learned parameters before deleting the object."""
         raise NotImplementedError  # TODO
