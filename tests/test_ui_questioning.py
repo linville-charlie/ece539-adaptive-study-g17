@@ -63,10 +63,8 @@ def question() -> Question:
 def question_controller(question: Question) -> MagicMock:
     """Give the page a question controller that marks every answer correct."""
     controller = MagicMock()
-    controller.select_next_question.return_value = (
-        question,
-        "What is the capital of Wisconsin?",
-    )
+    controller.select_next_question.return_value = question
+    controller.get_question_text.return_value = "What is the capital of Wisconsin?"
     controller.accept_question_answer.return_value = AnswerResult(
         is_correct=True, correct_answer="Madison"
     )

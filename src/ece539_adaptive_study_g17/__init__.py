@@ -72,20 +72,10 @@ def main() -> None:
     if not concept_selector_file.exists():
         concept_selector_file.parent.mkdir(parents=True, exist_ok=True)
 
-    concept_selector_file = (
-        platformdirs.user_data_path("Adaptive Study", "ECE/CS/MS 359 Group 17")
-        / "local_selector.pth"
-    )
-    if not concept_selector_file.exists():
-        concept_selector_file.parent.mkdir(parents=True)
-
     engine = create_engine("sqlite:///" + str(db_file))
 
-    print("Adaptive study is starting. Please wait.")
-    print("Loading concept selector...")
     concept_selector = ConceptSelector(concept_selector_file)
 
-    print("Loading concepts...")
     database_controller = DatabaseController(engine)
     cloud_model = os.getenv("OLLAMA_CLOUD_MODEL")
     if cloud_model:
