@@ -118,6 +118,8 @@ class QuestionController:
         while candidates:
             concept_id = self._selector.select_concept(candidates)
             concept = self._database.get_concept_by_id(concept_id)
+            concept_id = self._selector.select_concept(candidates)
+            concept = self._database.get_concept_by_id(concept_id)
             facts = [fact for fact in concept.facts if _usable_text(fact)]
             if len(facts) >= 2:  # noqa: PLR2004
                 answer_fact = self._rng.choice(facts)

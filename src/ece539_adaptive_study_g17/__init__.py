@@ -65,11 +65,25 @@ def main() -> None:
     if not db_file.exists():
         db_file.parent.mkdir(parents=True, exist_ok=True)
 
+    concept_selector_file = (
+        platformdirs.user_data_path("Adaptive Study", "ECE/CS/MS 359 Group 17")
+        / "local_selector.pth"
+    )
+    if not concept_selector_file.exists():
+        concept_selector_file.parent.mkdir(parents=True, exist_ok=True)
+
+    concept_selector_file = (
+        platformdirs.user_data_path("Adaptive Study", "ECE/CS/MS 359 Group 17")
+        / "local_selector.pth"
+    )
+    if not concept_selector_file.exists():
+        concept_selector_file.parent.mkdir(parents=True)
+
     engine = create_engine("sqlite:///" + str(db_file))
 
     print("Adaptive study is starting. Please wait.")
     print("Loading concept selector...")
-    concept_selector = ConceptSelector()
+    concept_selector = ConceptSelector(concept_selector_file)
 
     print("Loading concepts...")
     database_controller = DatabaseController(engine)
@@ -83,7 +97,6 @@ def main() -> None:
     else:
         language_model = QwenQuestionGenerator()
     try:
-        print("Creating language model connection...")
         language_model.start()
     except OllamaNotInstalledError:
         print("Please install Ollama.")
@@ -92,24 +105,15 @@ def main() -> None:
     except QwenNotInstalledError as err:
         print(f"Qwen not found. Please run `ollama pull {err.model}`.")
     try:
-        print("Initializing connective logic...")
         question_controller = QuestionController(
             database_controller, concept_selector, language_model=language_model
-        )
-        print("Creating UI...")
-        print(
-            "\t(This may take a while, as the first question"
-            " has to be generated as well.)"
         )
         ui_app = UIApp(
             question_controller=question_controller,
             database_controller=database_controller,
         )
-        print("Starting app...")
         ui_app.run()
-        print("App started.")
     finally:
-        print("Closing language model connection...")
         language_model.stop()
 
 

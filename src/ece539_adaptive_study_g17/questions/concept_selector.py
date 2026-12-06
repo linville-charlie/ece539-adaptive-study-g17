@@ -21,7 +21,7 @@
 # This file header was last modified 21 Nov 2026.
 """Uses the trained model to select the next question."""
 
-import random
+from pathlib import Path
 
 from ece539_adaptive_study_g17.database.concept import ConceptEvaluationData
 
@@ -31,10 +31,14 @@ class ConceptSelector:
 
     # TODO This should be a mock class until we can hook in the model.
 
-    def __init__(self) -> None:
-        """Create a question selector."""
-        # TODO raise NotImplementedError  # TODO
+    def __init__(self, concept_selector_file: Path) -> None:
+        """Create a question selector, or load a pre-existing one."""
+        raise NotImplementedError  # TODO
 
     def select_concept(self, concept_eval_data: list[ConceptEvaluationData]) -> int:
         """Select a concept to build a question around."""
-        return random.choice(concept_eval_data).concept_id
+        raise NotImplementedError  # TODO
+
+    def __del__(self) -> None:
+        """Save any learned parameters before deleting the object."""
+        raise NotImplementedError  # TODO
