@@ -85,15 +85,19 @@ def main() -> None:
             api_key=os.getenv("OLLAMA_API_KEY"),
         )
     else:
-        language_model = QwenQuestionGenerator()
+        language_model = QwenQuestionGenerator(model="ministral-3:latest")
     try:
         language_model.start()
     except OllamaNotInstalledError:
         print("Please install Ollama.")
+        return
     except OllamaDidNotStartError:
         print("Ollama did not start.")
+        return
     except QwenNotInstalledError as err:
         print(f"Qwen not found. Please run `ollama pull {err.model}`.")
+        print("Available models:\n", *(f"- {model}\n" for model in err.available))
+        return
     try:
         question_controller = QuestionController(
             database_controller, concept_selector, language_model=language_model

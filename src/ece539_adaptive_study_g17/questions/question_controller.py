@@ -74,6 +74,14 @@ class NoValidConceptsError(Exception):
         )
 
 
+class LanguageModelError(Exception):
+    """Raised when the language model cannot handle question text."""
+
+    def __init__(self) -> None:
+        """Create a LanguageModelError."""
+        super().__init__()
+
+
 class QuestionController:
     """Manages the questioning system."""
 
@@ -140,7 +148,10 @@ class QuestionController:
         The response timer restarts here, so model latency isn't counted against
         the learner
         """
-        text = self._language_model.get_question_text(question)
+        try:
+            text = self._language_model.get_question_text(question)
+        except ValueError as err:
+            raise LanguageModelError() from err
         if question is self._current:
             self._asked_at_ms = self._clock_ms()
         return text
@@ -154,7 +165,10 @@ class QuestionController:
             self._current = None
         else:
             asked_at_ms = answered_at_ms  # unknown start; record zero time
-        result = self._language_model.evaluate_question_answer(answer)
+        try:
+            result = self._language_model.evaluate_question_answer(answer)
+        except ValueError as err:
+            raise LanguageModelError() from err
         self._database.add_attempt(
             concept_id=question.concept.id,
             timestamp_ms=answered_at_ms,

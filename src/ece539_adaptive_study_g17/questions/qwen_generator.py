@@ -46,9 +46,10 @@ CLOUD_HOST = "https://ollama.com"
 class QwenNotInstalledError(Exception):
     """The error thrown when Qwen is not on local Ollama."""
 
-    def __init__(self, model: str) -> None:
+    def __init__(self, model: str, available: list[str]) -> None:
         """Create a new QwenNotInstalledError."""
         self.model = model
+        self.available = available
 
 
 class OllamaNotInstalledError(Exception):
@@ -93,7 +94,7 @@ class QwenQuestionGenerator:
             models = json.load(response)["models"]
         if self.model.lower() not in {model["name"] for model in models}:
             # message = f"Qwen is not installed. Run: ollama pull {self.model}"
-            raise QwenNotInstalledError(self.model)
+            raise QwenNotInstalledError(self.model, [model["name"] for model in models])
 
     def start(self) -> None:
         """Start local Ollama if needed, or check cloud credentials."""
@@ -215,7 +216,6 @@ class QwenQuestionGenerator:
                 )
             ):
                 return text
-        return f"temporary question: {source['field']}, {source['context_facts']}"
         raise ValueError("question")
 
     def evaluate_question_answer(self, answer: Answer) -> AnswerResult:

@@ -28,6 +28,7 @@ from tkinter import ttk
 from ece539_adaptive_study_g17.questions.answer import ShortAnswerAnswer
 from ece539_adaptive_study_g17.questions.question import Question
 from ece539_adaptive_study_g17.questions.question_controller import (
+    LanguageModelError,
     NoValidConceptsError,
     QuestionController,
 )
@@ -179,13 +180,27 @@ class QuestioningUIComponent(ttk.Frame):
 
     def show_next_question(self) -> None:
         """Ask the controller for the next question and display it."""
-        try:
-            question = self._question_controller.select_next_question()
-        except NoValidConceptsError:
-            self._show_no_concepts_message()
-            return
-
-        text = self._question_controller.get_question_text(question)
+        question = None
+        text = None
+        for _ in range(3):
+            try:
+                question = self._question_controller.select_next_question()
+                text = self._question_controller.get_question_text(question)
+                break
+            except NoValidConceptsError:
+                self._show_no_concepts_message()
+                return
+            except LanguageModelError:
+                continue
+        if question is None or text is None:
+            print("Uh oh")
+            tk.messagebox.showinfo(  # ty: ignore[possibly-missing-submodule]
+                "Model could not generate a question.",
+                "The model could not generate a question, given 2 attempts on 3 "
+                "different questions each. For lack of a better solution, the program "
+                "will crash now.",
+            )
+            raise RuntimeError()
 
         self._question = question
         self._asked_count += 1
@@ -226,7 +241,24 @@ class QuestioningUIComponent(ttk.Frame):
         if self._question is None or self._answered:
             return
         answer = ShortAnswerAnswer(self._question, self._answer_var.get())
-        result = self._question_controller.accept_question_answer(answer)
+        result = None
+        for _ in range(3):
+            try:
+                result = self._question_controller.accept_question_answer(answer)
+                break
+            except NoValidConceptsError:
+                self._show_no_concepts_message()
+                return
+            except LanguageModelError:
+                continue
+        if result is None:
+            print("Uh oh")
+            tk.messagebox.showinfo(  # ty: ignore[possibly-missing-submodule]
+                "Model could not grade your answer.",
+                "The model could not grade your answer given 3 tries. "
+                "For lack of a better solution, the program will crash now.",
+            )
+            raise RuntimeError()
 
         self._answered = True
         if result.is_correct:
