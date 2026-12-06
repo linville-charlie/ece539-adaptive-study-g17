@@ -30,6 +30,11 @@ you're most likely to get wrong to help you learn them more effectively.
 """
 
 from ece539_adaptive_study_g17.questions.concept_selector import ConceptSelector
+from ece539_adaptive_study_g17.questions.qwen_generator import (
+    OllamaDidNotStartError,
+    OllamaNotInstalledError,
+    QwenNotInstalledError,
+)
 
 
 def main() -> None:
@@ -59,21 +64,41 @@ def main() -> None:
 
     engine = create_engine("sqlite:///" + str(db_file))
 
+    print("Adaptive study is starting. Please wait.")
+    print("Loading concept selector...")
     concept_selector = ConceptSelector()
 
+    print("Loading concepts...")
     database_controller = DatabaseController(engine)
-    language_model = QwenQuestionGenerator()
-    language_model.start()
     try:
+        print("Creating language model connection...")
+        language_model = QwenQuestionGenerator()
+        language_model.start()
+    except OllamaNotInstalledError:
+        print("Please install Ollama.")
+    except OllamaDidNotStartError:
+        print("Ollama did not start.")
+    except QwenNotInstalledError as err:
+        print(f"Qwen not found. Please run `ollama pull {err.model}`.")
+    try:
+        print("Initializing connective logic...")
         question_controller = QuestionController(
             database_controller, concept_selector, language_model=language_model
+        )
+        print("Creating UI...")
+        print(
+            "\t(This may take a while, as the first question"
+            " has to be generated as well.)"
         )
         ui_app = UIApp(
             question_controller=question_controller,
             database_controller=database_controller,
         )
+        print("Starting app...")
         ui_app.run()
+        print("App started.")
     finally:
+        print("Closing language model connection...")
         language_model.stop()
 
 

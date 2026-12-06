@@ -1,5 +1,6 @@
 **/__pycache__
 .vscode
+.flow
 
 # Author: Aniketh Kancherla
 # Local runtimes and downloaded/generated datasets

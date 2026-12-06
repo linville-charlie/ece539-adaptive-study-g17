@@ -42,6 +42,22 @@ if TYPE_CHECKING:
 DEFAULT_HOST = "http://127.0.0.1:11434"
 
 
+class QwenNotInstalledError(Exception):
+    """The error thrown when Qwen is not on local Ollama."""
+
+    def __init__(self, model: str) -> None:
+        """Create a new QwenNotInstalledError."""
+        self.model = model
+
+
+class OllamaNotInstalledError(Exception):
+    """The error thrown when Ollama is not on the user's device."""
+
+
+class OllamaDidNotStartError(Exception):
+    """The error thrown when the Ollama server doesn't start."""
+
+
 class _QuestionData(Protocol):
     concept: Concept
     context_facts: list[Fact]
@@ -72,9 +88,9 @@ class QwenQuestionGenerator:
     def _check_model(self) -> None:
         with urlopen(f"{self.host}/api/tags", timeout=5) as response:
             models = json.load(response)["models"]
-        if self.model not in {model["name"] for model in models}:
-            message = f"Qwen is not installed. Run: ollama pull {self.model}"
-            raise RuntimeError(message)
+        if self.model.lower() not in {model["name"] for model in models}:
+            # message = f"Qwen is not installed. Run: ollama pull {self.model}"
+            raise QwenNotInstalledError(self.model)
 
     def start(self) -> None:
         """Start local Ollama if needed and check that Qwen is installed."""
@@ -83,8 +99,8 @@ class QwenQuestionGenerator:
         if not self._server_ready():
             ollama = shutil.which("ollama")
             if ollama is None:
-                message = "Install Ollama to run the local Qwen model."
-                raise RuntimeError(message)
+                # message = "Install Ollama to run the local Qwen model."
+                raise OllamaNotInstalledError()
             self._server = subprocess.Popen(
                 [ollama, "serve"],
                 stdout=subprocess.DEVNULL,
@@ -96,11 +112,11 @@ class QwenQuestionGenerator:
                 time.sleep(0.2)
             if not self._server_ready():
                 self.stop()
-                message = "Ollama did not start."
-                raise RuntimeError(message)
+                # message = "Ollama did not start."
+                raise OllamaDidNotStartError()
         try:
             self._check_model()
-        except Exception:
+        except QwenNotInstalledError:
             self.stop()
             raise
 
@@ -188,6 +204,7 @@ class QwenQuestionGenerator:
                 )
             ):
                 return text
+        return f"temporary question: {source['field']}, {source['context_facts']}"
         raise ValueError("question")
 
     def evaluate_question_answer(self, answer: Answer) -> AnswerResult:

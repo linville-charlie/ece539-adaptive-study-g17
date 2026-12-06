@@ -162,7 +162,7 @@ def evaluate(model: nn.Module, batches: Iterable[tuple[torch.Tensor, ...]]) -> d
     return {"loss": total_loss / total_weight, "accuracy": total_correct / total_weight}
 
 
-def main() -> None:
+def main_train_lstm() -> None:
     """Train on the prepared seven-field dataset, validate, and save a checkpoint."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True)
@@ -239,4 +239,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main_train_lstm()
