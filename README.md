@@ -33,8 +33,9 @@ generation.
 ## Concepts and Question Generation
 
 Install [Ollama](https://ollama.com/download) and run
-`ollama pull qwen3:8b-q4_K_M` once on the computer running the app. The app starts
-the local Ollama server when needed and stops it on exit if it started it. An
+`ollama pull ministral-3:latest` once on the computer running the app (the
+current UI default). The app starts the local Ollama server when needed and stops
+it on exit if it started it. An
 already-running Ollama server is left running.
 
 To use Kimi K2.6 through Ollama's hosted API, set `OLLAMA_API_KEY` and
@@ -121,3 +122,14 @@ Training can run independently of the app controllers. See the training command 
 The first full-subset training run is documented in
 [INITIAL_TRAINING_REPORT.md](docs/INITIAL_TRAINING_REPORT.md). The final EdNet
 comparison is in [TRAINING_DATA.md](docs/TRAINING_DATA.md).
+
+## Trained selector and short-answer integration
+
+The study loop now uses the existing seven-input LSTM to select a concept, then
+generates and grades a short-answer question and records the attempt. New user
+concepts use the unknown embedding with separate history summaries. Failed
+requests can be retried without recording false attempts.
+
+Configuration, implementation details, validation results and the remaining
+incomplete-answer grading limitation (Aniketh Kancherla):
+[QWEN_INTEGRATION.md](docs/QWEN_INTEGRATION.md).
