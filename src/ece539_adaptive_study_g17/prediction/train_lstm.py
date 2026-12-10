@@ -18,7 +18,7 @@
 #
 # - Charlie Linville
 # - Aniketh Kancherla
-#
+# 
 """Train the error predictor on learner answer sequences."""
 
 import argparse

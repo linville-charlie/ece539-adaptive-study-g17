@@ -20,6 +20,7 @@
 # - Quentin Schultz
 # - Ella Wulf
 #
+# This file header was last modified 3 Dec 2026.
 """Management of the questioning system.
 
 The controller runs one ask-answer-update loop:
