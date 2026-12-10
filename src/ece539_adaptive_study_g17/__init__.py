@@ -94,7 +94,7 @@ def main() -> None:  # noqa: PLR0915
             host=CLOUD_HOST, model=cloud_model, api_key=os.getenv("OLLAMA_API_KEY")
         )
     else:
-        language_model = QwenQuestionGenerator(model="ministral-3:latest")
+        language_model = QwenQuestionGenerator()
     try:
         try:
             language_model.start()
