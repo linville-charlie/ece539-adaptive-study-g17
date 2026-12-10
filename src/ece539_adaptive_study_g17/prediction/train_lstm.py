@@ -19,7 +19,6 @@
 # - Charlie Linville
 # - Aniketh Kancherla
 #
-# This file header was last modified 9 Dec 2026.
 """Train the error predictor on learner answer sequences."""
 
 import argparse

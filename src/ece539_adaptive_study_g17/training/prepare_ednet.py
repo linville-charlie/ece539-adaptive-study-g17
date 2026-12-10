@@ -18,7 +18,6 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 9 Dec 2026.
 """Prepare locally downloaded EdNet KT1 for issue #2, without neural dependencies.
 
 Usage: python -m ece539_adaptive_study_g17.training.prepare_ednet --help

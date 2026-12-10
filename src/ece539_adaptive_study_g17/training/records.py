@@ -18,7 +18,6 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 9 Dec 2026.
 """Source events retain provenance that the app's single-learner schema omits."""
 
 import json

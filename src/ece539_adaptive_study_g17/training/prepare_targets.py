@@ -18,7 +18,6 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 9 Dec 2026.
 """Export the seven README input fields with separate correctness labels.
 
 Source events remain the full chronological record. Each target points to a safe

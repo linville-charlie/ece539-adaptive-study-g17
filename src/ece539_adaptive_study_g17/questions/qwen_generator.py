@@ -19,7 +19,6 @@
 # - Aniketh Kancherla
 # - Charlie Linville
 #
-# This file header was last modified 9 Dec 2026.
 """Ask Ollama to generate and grade short-answer questions."""
 
 from __future__ import annotations

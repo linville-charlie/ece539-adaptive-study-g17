@@ -20,7 +20,6 @@
 # - Aniketh Kancherla
 # - Charlie Linville
 #
-# This file header was last modified 9 Dec 2026.
 """Adaptive Study.
 
 A project for UW-Madison's CS 539 _Intro to Artificial Neural Networks_ class.
