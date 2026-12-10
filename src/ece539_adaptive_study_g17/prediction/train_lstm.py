@@ -19,7 +19,7 @@
 # - Charlie Linville
 # - Aniketh Kancherla
 #
-# This file header was last modified 2 Dec 2026.
+# This file header was last modified 9 Dec 2026.
 """Train the error predictor on learner answer sequences."""
 
 import argparse
@@ -117,7 +117,8 @@ class StudyDataset(IterableDataset):
         if tuple(FEATURE_NAMES) != README_FIELDS[1:]:
             message = "extractor and LSTM feature orders do not match"
             raise ValueError(message)
-        source_dir = source_dir or Path(manifest["source_dataset"])
+        if source_dir is None:
+            source_dir = Path(manifest["source_dataset"])
         validate_split_learners(read_json(source_dir.joinpath("manifest.json")))
         self.source_path = source_dir.joinpath(f"{split}.jsonl")
         self.target_path = dataset_dir.joinpath(f"{split}.jsonl")
@@ -141,7 +142,9 @@ def evaluate(model: nn.Module, batches: Iterable[tuple[torch.Tensor, ...]]) -> d
     """Measure weighted loss and accuracy without updating model weights."""
     model.eval()
     device = next(model.parameters()).device
-    total_loss = total_correct = total_weight = 0.0
+    total_loss = 0.0
+    total_correct = 0.0
+    total_weight = 0.0
     for batch in batches:
         features, history_ids, lengths, concepts, labels, weights = batch
         features = features.to(device)
@@ -162,7 +165,7 @@ def evaluate(model: nn.Module, batches: Iterable[tuple[torch.Tensor, ...]]) -> d
     return {"loss": total_loss / total_weight, "accuracy": total_correct / total_weight}
 
 
-def main_train_lstm() -> None:
+def main() -> None:
     """Train on the prepared seven-field dataset, validate, and save a checkpoint."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True)
@@ -239,4 +242,4 @@ def main_train_lstm() -> None:
 
 
 if __name__ == "__main__":
-    main_train_lstm()
+    main()

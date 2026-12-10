@@ -18,7 +18,7 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 27 Nov 2026.
+# This file header was last modified 9 Dec 2026.
 """Prepare locally downloaded EdNet KT1 for issue #2, without neural dependencies.
 
 Usage: python -m ece539_adaptive_study_g17.training.prepare_ednet --help
@@ -32,7 +32,6 @@ from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from random import Random
-from tempfile import TemporaryDirectory
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -74,8 +73,7 @@ def load_questions(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:
 
 
 def _metadata_row(
-    row: dict[str, str],
-    questions: dict[str, tuple[str, tuple[str, ...]]],
+    row: dict[str, str], questions: dict[str, tuple[str, tuple[str, ...]]]
 ) -> tuple[str, str, tuple[str, ...]]:
     """Parse/validate one metadata row before the caller adds source location."""
     question_id = row["question_id"].strip()
@@ -88,7 +86,6 @@ def _metadata_row(
         message = "duplicate question_id"
         raise ValueError(message)
 
-    # A question can have several tags. Keep each real tag once, in source order.
     concept_ids = []
     for raw_tag in tags:
         tag = raw_tag.strip()
@@ -105,8 +102,7 @@ def _metadata_row(
 
 
 def read_learner(
-    path: Path,
-    questions: dict[str, tuple[str, tuple[str, ...]]],
+    path: Path, questions: dict[str, tuple[str, tuple[str, ...]]]
 ) -> tuple[list[TrainingEvent], dict[str, int]]:
     """Read a learner's events and count excluded untagged or blank answers."""
     pending_events = []
@@ -124,22 +120,21 @@ def read_learner(
                 response_time_ms = int(row["elapsed_time"])
                 if start_ms < 0 or response_time_ms < 0:
                     message = "timestamps and response times must be nonnegative"
-                    raise ValueError(message)  # noqa: TRY301 -- Keep CSV validation together.
+                    raise ValueError(message)  # noqa: TRY301
                 question_id = row["question_id"].strip()
                 answer = row["user_answer"].strip().casefold()
                 if answer not in {"", "a", "b", "c", "d"}:
                     message = "invalid submitted answer"
-                    raise ValueError(message)  # noqa: TRY301 -- Keep CSV validation together.
+                    raise ValueError(message)  # noqa: TRY301
                 correct_answer, concept_ids = questions[question_id]
                 session_id = (row.get("solving_id") or "").strip()
                 if not session_id:
                     session_id = f"row-{line_number}"
                 completion_ms = start_ms + response_time_ms
                 completion_by_session[session_id] = max(
-                    completion_by_session.get(session_id, completion_ms),
-                    completion_ms,
+                    completion_by_session.get(session_id, completion_ms), completion_ms
                 )
-                # Even excluded questions contribute to the bundle completion time.
+
                 if not concept_ids:
                     excluded["untagged"] += 1
                 if not answer:
@@ -163,7 +158,6 @@ def read_learner(
                 raise ValueError(message) from error
     events = []
     for event, session_id in pending_events:
-        # replace makes a copy with the final availability time for its bundle.
         events.append(replace(event, timestamp_ms=completion_by_session[session_id]))
     events.sort(key=lambda event: event.timestamp_ms)
     return events, excluded
@@ -175,9 +169,7 @@ def write_database(path: Path, events: list[TrainingEvent], concept_map: dict) -
         raise FileExistsError(path)
     engine = create_engine("sqlite:///" + str(path))
     try:
-        DatabaseController(
-            engine
-        )  # Creates the shared tables and enables foreign keys.
+        DatabaseController(engine)
         with Session(engine) as session, session.begin():
             field = Field(id=1, name="EdNet English")
             session.add(field)
@@ -191,7 +183,6 @@ def write_database(path: Path, events: list[TrainingEvent], concept_map: dict) -
                 session.add(concept)
             attempt_count = 0
             for event in events:
-                # Multi-tag questions update each concept, but stay one source event.
                 for concept_id in event.concept_ids:
                     attempt_count += 1
                     session.add(
@@ -222,20 +213,16 @@ def split_files(files: Sequence[Path], seed: int) -> dict[str, list[Path]]:
         seen_learner_ids.add(learner_id)
     shuffled = sorted(files)
     Random(seed).shuffle(shuffled)
-    # Reserve at least one learner for every split, even with only three files.
+
     train_count = round(0.7 * len(files))
-    if train_count < 1:  # noqa: PLR1730 -- Explicit bounds for readability.
-        train_count = 1
+    train_count = max(train_count, 1)
     largest_train_count = len(files) - 2
-    if train_count > largest_train_count:  # noqa: PLR1730 -- Explicit bounds for readability.
-        train_count = largest_train_count
+    train_count = min(train_count, largest_train_count)
 
     validation_count = round(0.15 * len(files))
-    if validation_count < 1:  # noqa: PLR1730 -- Explicit bounds for readability.
-        validation_count = 1
+    validation_count = max(validation_count, 1)
     largest_validation_count = len(files) - train_count - 1
-    if validation_count > largest_validation_count:  # noqa: PLR1730 -- Explicit bounds for readability.
-        validation_count = largest_validation_count
+    validation_count = min(validation_count, largest_validation_count)
 
     validation_end = train_count + validation_count
     return {
@@ -284,21 +271,6 @@ def prepare_split(
     return summary
 
 
-def build_concept_map(
-    questions: dict[str, tuple[str, tuple[str, ...]]],
-) -> dict[str, int]:
-    """Assign database IDs to unique tags in a repeatable sorted order."""
-    all_concept_ids = set()
-    for _correct_answer, concept_ids in questions.values():
-        for concept_id in concept_ids:
-            all_concept_ids.add(concept_id)
-
-    concept_map = {}
-    for database_id, concept_id in enumerate(sorted(all_concept_ids), start=1):
-        concept_map[concept_id] = database_id
-    return concept_map
-
-
 def prepare_dataset(
     kt1_dir: Path,
     questions_csv: Path,
@@ -322,85 +294,73 @@ def prepare_dataset(
         files = files[:max_learners]
     assignments = split_files(files, seed)
     questions = load_questions(questions_csv)
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    # 1. Give every source tag a stable database ID, in sorted order.
-    concept_map = build_concept_map(questions)
 
-    # 2. Build in a disposable folder. Only a complete result is moved to output.
-    with TemporaryDirectory(
-        prefix="ednet-prepare-", dir=output_dir.parent
-    ) as temporary:
-        working_dir = Path(temporary).joinpath("prepared")
-        working_dir.mkdir()
-        database_root = working_dir.joinpath("databases")
-        database_root.mkdir()
-        counts = {}
-        learners = {}
-        attempt_counts = {}
-        excluded_counts = {}
-        training_concept_ids = set()
+    all_concept_ids = set()
+    for _correct_answer, concept_ids in questions.values():
+        all_concept_ids.update(concept_ids)
+    concept_map = {}
+    for database_id, concept_id in enumerate(sorted(all_concept_ids), start=1):
+        concept_map[concept_id] = database_id
 
-        # 3. Process one split at a time, and one learner at a time within it.
-        for split_name, learner_paths in assignments.items():
-            database_dir = database_root.joinpath(split_name)
-            jsonl_path = working_dir.joinpath(f"{split_name}.jsonl")
-            summary = prepare_split(
-                learner_paths,
-                questions,
-                concept_map,
-                database_dir,
-                jsonl_path,
-            )
-            counts[split_name] = summary["question_count"]
-            attempt_counts[split_name] = summary["attempt_count"]
-            learners[split_name] = summary["learners"]
-            excluded_counts.update(summary["excluded_counts"])
-            if split_name == "train":
-                training_concept_ids = summary["concept_ids"]
+    output_dir.mkdir(parents=True)
+    database_root = output_dir.joinpath("databases")
+    database_root.mkdir()
+    counts = {}
+    learners = {}
+    attempt_counts = {}
+    excluded_counts = {}
+    training_concept_ids = set()
 
-        # 4. Embedding IDs use training learners only. Zero remains the unknown ID.
-        concept_vocabulary = {}
-        for embedding_id, concept_id in enumerate(
-            sorted(training_concept_ids), start=1
-        ):
-            concept_vocabulary[concept_id] = embedding_id
-        vocabularies = {
-            "concepts": concept_vocabulary,
-            "subjects": {"english": 1},
-            "unknown_id": 0,
-        }
+    for split_name, learner_paths in assignments.items():
+        database_dir = database_root.joinpath(split_name)
+        jsonl_path = output_dir.joinpath(f"{split_name}.jsonl")
+        summary = prepare_split(
+            learner_paths, questions, concept_map, database_dir, jsonl_path
+        )
+        counts[split_name] = summary["question_count"]
+        attempt_counts[split_name] = summary["attempt_count"]
+        learners[split_name] = summary["learners"]
+        excluded_counts.update(summary["excluded_counts"])
+        if split_name == "train":
+            training_concept_ids = summary["concept_ids"]
 
-        # Save split membership and counts alongside the converted data.
-        source_manifest_path = kt1_dir.joinpath("source_manifest.json")
-        source_extraction = None
-        if source_manifest_path.exists():
-            source_extraction = read_json(source_manifest_path)
-        manifest = {
-            "source_extraction": source_extraction,
-            "format_version": 3,
-            "source": SOURCE_URL,
-            "seed": seed,
-            "feature_names": FEATURE_NAMES,
-            "learners": learners,
-            "interaction_counts": counts,
-            "stored_attempt_counts": attempt_counts,
-            "excluded_questions": excluded_counts,
-            "max_learners": max_learners,
-            "timestamp_policy": "bundle completion; predict at presentation time",
-            "window_policy": "min(n, 50, floor(10*log10(n+1)))",
-            "trained_model": False,
-        }
-        save_json(working_dir.joinpath("vocabularies.json"), vocabularies)
-        save_json(working_dir.joinpath("concept_map.json"), concept_map)
-        save_json(working_dir.joinpath("manifest.json"), manifest)
+    concept_vocabulary = {}
+    for embedding_id, concept_id in enumerate(sorted(training_concept_ids), start=1):
+        concept_vocabulary[concept_id] = embedding_id
+    vocabularies = {
+        "concepts": concept_vocabulary,
+        "subjects": {"english": 1},
+        "unknown_id": 0,
+    }
 
-        # 6. Keep the finished dataset; the empty temporary folder is cleaned up.
-        working_dir.rename(output_dir)
+    source_manifest_path = kt1_dir.joinpath("source_manifest.json")
+    source_extraction = None
+    if source_manifest_path.exists():
+        source_extraction = read_json(source_manifest_path)
+    manifest = {
+        "source_extraction": source_extraction,
+        "format_version": 3,
+        "source": SOURCE_URL,
+        "seed": seed,
+        "feature_names": FEATURE_NAMES,
+        "learners": learners,
+        "interaction_counts": counts,
+        "stored_attempt_counts": attempt_counts,
+        "excluded_questions": excluded_counts,
+        "max_learners": max_learners,
+        "timestamp_policy": "bundle completion; predict at presentation time",
+        "window_policy": "min(n, 50, floor(10*log10(n+1)))",
+        "trained_model": False,
+    }
+    save_json(output_dir.joinpath("vocabularies.json"), vocabularies)
+    save_json(output_dir.joinpath("concept_map.json"), concept_map)
+    save_json(output_dir.joinpath("manifest.json"), manifest)
+
     return manifest
 
 
-def main_prep_ednet() -> None:
-    """Run the offline CLI; validation/I/O failures produce a nonzero exit status."""
+def main() -> None:
+    """Read terminal options, prepare the dataset, and print its summary."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kt1-dir", type=Path, required=True)
     parser.add_argument("--questions-csv", type=Path, required=True)
@@ -419,4 +379,4 @@ def main_prep_ednet() -> None:
 
 
 if __name__ == "__main__":
-    main_prep_ednet()
+    main()

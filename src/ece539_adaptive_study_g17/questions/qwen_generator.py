@@ -19,7 +19,7 @@
 # - Aniketh Kancherla
 # - Charlie Linville
 #
-# This file header was last modified 6 Dec 2026.
+# This file header was last modified 9 Dec 2026.
 """Ask Ollama to generate and grade short-answer questions."""
 
 from __future__ import annotations
@@ -80,9 +80,11 @@ class QwenQuestionGenerator:
     ) -> None:
         """Connect to Ollama's OpenAI-compatible API."""
         self.host = host.rstrip("/")
-        self.model = model.removesuffix(":cloud") if self.host == CLOUD_HOST else model
+        self.model = model
+        if self.host == CLOUD_HOST:
+            self.model = model.removesuffix(":cloud")
         self.api_key = api_key
-        self._server: subprocess.Popen | None = None
+        self._server = None
 
     def _server_ready(self) -> bool:
         try:
@@ -94,8 +96,13 @@ class QwenQuestionGenerator:
     def _check_model(self) -> None:
         with urlopen(f"{self.host}/api/tags", timeout=5) as response:
             models = json.load(response)["models"]
-        if self.model.casefold() not in {model["name"].casefold() for model in models}:
-            raise QwenNotInstalledError(self.model, [model["name"] for model in models])
+        available_models = []
+        normalized_names = []
+        for model in models:
+            available_models.append(model["name"])
+            normalized_names.append(model["name"].casefold())
+        if self.model.casefold() not in normalized_names:
+            raise QwenNotInstalledError(self.model, available_models)
 
     def start(self) -> None:
         """Start local Ollama if needed, or check cloud credentials."""
@@ -103,16 +110,13 @@ class QwenQuestionGenerator:
             message = "Set OLLAMA_API_KEY to use Ollama cloud."
             raise RuntimeError(message)
         if self.host != DEFAULT_HOST:
-            return  # A custom server is managed outside this app.
+            return
         if not self._server_ready():
             ollama = shutil.which("ollama")
             if ollama is None:
-                # message = "Install Ollama to run the local Qwen model."
                 raise OllamaNotInstalledError()
             self._server = subprocess.Popen(
-                [ollama, "serve"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                [ollama, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
             for _ in range(50):
                 if self._server_ready() or self._server.poll() is not None:
@@ -120,7 +124,7 @@ class QwenQuestionGenerator:
                 time.sleep(0.2)
             if not self._server_ready():
                 self.stop()
-                # message = "Ollama did not start."
+
                 raise OllamaDidNotStartError()
         try:
             self._check_model()
@@ -155,9 +159,7 @@ class QwenQuestionGenerator:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = Request(
-            f"{self.host}/v1/chat/completions",
-            data=data,
-            headers=headers,
+            f"{self.host}/v1/chat/completions", data=data, headers=headers
         )
         with urlopen(request, timeout=90) as response:
             result = json.load(response)
@@ -167,10 +169,9 @@ class QwenQuestionGenerator:
     def _question_data(question: Question) -> tuple[dict, str]:
         data = cast(_QuestionData, question)
         field = data.concept.field.name
-        facts = [
-            {"column": fact.field_column.name, "value": fact.value_str}
-            for fact in data.context_facts
-        ]
+        facts = []
+        for fact in data.context_facts:
+            facts.append({"column": fact.field_column.name, "value": fact.value_str})
         answer_fact = {
             "column": data.answer_fact.field_column.name,
             "value": data.answer_fact.value_str,
@@ -180,18 +181,13 @@ class QwenQuestionGenerator:
             raise ValueError("type")
         if not field or not answer or not answer.strip():
             raise ValueError("text")
-        if not facts or any(
-            not fact["value"] or not fact["value"].strip() for fact in facts
-        ):
+        if not facts:
             raise ValueError("facts")
-        return (
-            {
-                "field": field,
-                "context_facts": facts,
-                "answer_fact": answer_fact,
-            },
-            answer,
-        )
+        for fact in facts:
+            if not fact["value"] or not fact["value"].strip():
+                raise ValueError("facts")
+        source = {"field": field, "context_facts": facts, "answer_fact": answer_fact}
+        return source, answer
 
     def get_question_text(self, question: Question) -> str:
         """Ask about the known answer without giving it away."""

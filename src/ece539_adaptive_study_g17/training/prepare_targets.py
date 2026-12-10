@@ -18,7 +18,7 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 30 Nov 2026.
+# This file header was last modified 9 Dec 2026.
 """Export the seven README input fields with separate correctness labels.
 
 Source events remain the full chronological record. Each target points to a safe
@@ -31,11 +31,10 @@ from collections.abc import Iterator, Sequence
 from itertools import groupby
 from pathlib import Path
 from shutil import copyfile
-from tempfile import TemporaryDirectory
 
 from ece539_adaptive_study_g17.database.attempt import Attempt
 from ece539_adaptive_study_g17.database.concept import Concept
-from ece539_adaptive_study_g17.database.field import Field  # noqa: F401 -- ORM registry
+from ece539_adaptive_study_g17.database.field import Field  # noqa: F401
 
 from .records import FEATURE_NAMES, TrainingEvent, read_events, read_json, save_json
 
@@ -44,7 +43,6 @@ SPLIT_NAMES = ("train", "validation", "test")
 
 def validate_history(events: Sequence[TrainingEvent]) -> None:
     """Require one learner's distinct events in answer-availability order."""
-    # Start with one learner, then check every event belongs to that learner.
     if not events:
         message = "learner history must not be empty"
         raise ValueError(message)
@@ -81,12 +79,11 @@ def learner_targets(
     Shared Concept objects are transient: the original databases are never changed.
     """
     validate_history(events)
-    concept_states: dict[str, Concept] = {}
+    concept_states = {}
     history_end_index = 0
     ordered_targets = sorted(events, key=lambda event: event.prediction_timestamp_ms)
 
     for target in ordered_targets:
-        # Add completed source questions once, regardless of their number of tags.
         while (
             history_end_index < len(events)
             and events[history_end_index].timestamp_ms < target.prediction_timestamp_ms
@@ -134,7 +131,7 @@ def write_target_split(
     concept_vocabulary: dict[str, int],
 ) -> dict[str, int]:
     """Write one split while holding only one learner's source history in memory."""
-    learner_ids: list[str] = []
+    learner_ids = []
     counts = {
         "questions": 0,
         "targets": 0,
@@ -184,55 +181,47 @@ def prepare_targets(dataset_dir: Path, output_dir: Path) -> dict[str, object]:
     concept_vocabulary = vocabularies["concepts"]
     validate_split_learners(source_manifest)
 
-    # Build the export separately so a failed run does not leave partial results.
-    output_parent = output_dir.parent
-    output_parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix="ednet-targets-", dir=output_parent) as temporary:
-        working_dir = Path(temporary).joinpath("targets")
-        working_dir.mkdir()
-        split_counts = {}
+    output_dir.mkdir(parents=True)
+    split_counts = {}
 
-        for split_name in SPLIT_NAMES:
-            filename = f"{split_name}.jsonl"
-            source_path = dataset_dir.joinpath(filename)
-            destination_path = working_dir.joinpath(filename)
-            expected_learners = source_manifest["learners"][split_name]
+    for split_name in SPLIT_NAMES:
+        filename = f"{split_name}.jsonl"
+        source_path = dataset_dir.joinpath(filename)
+        destination_path = output_dir.joinpath(filename)
+        expected_learners = source_manifest["learners"][split_name]
 
-            counts = write_target_split(
-                source_path,
-                destination_path,
-                expected_learners,
-                concept_map,
-                concept_vocabulary,
-            )
-            expected_question_count = source_manifest["interaction_counts"][split_name]
-            if counts["questions"] != expected_question_count:
-                message = f"{split_name}: question count does not match source manifest"
-                raise ValueError(message)
-            split_counts[split_name] = counts
+        counts = write_target_split(
+            source_path,
+            destination_path,
+            expected_learners,
+            concept_map,
+            concept_vocabulary,
+        )
+        expected_question_count = source_manifest["interaction_counts"][split_name]
+        if counts["questions"] != expected_question_count:
+            message = f"{split_name}: question count does not match source manifest"
+            raise ValueError(message)
+        split_counts[split_name] = counts
 
-        # Keep only the metadata needed to use the targets.
-        manifest = {
-            "format_version": 4,
-            "source_dataset": str(dataset_dir.resolve()),
-            "feature_names": FEATURE_NAMES,
-            "counts": split_counts,
-            "label_policy": "1 = incorrect, 0 = correct; excluded from features",
-            "history_policy": "availability strictly before target presentation",
-            "history_index_policy": "learner source events[:history_end_index]",
-            "weight_policy": "1 / source question tag count",
-            "trained_model": False,
-        }
-        for filename in ("concept_map.json", "vocabularies.json"):
-            copyfile(dataset_dir.joinpath(filename), working_dir.joinpath(filename))
-        save_json(working_dir.joinpath("manifest.json"), manifest)
+    manifest = {
+        "format_version": 4,
+        "source_dataset": str(dataset_dir.resolve()),
+        "feature_names": FEATURE_NAMES,
+        "counts": split_counts,
+        "label_policy": "1 = incorrect, 0 = correct; excluded from features",
+        "history_policy": "availability strictly before target presentation",
+        "history_index_policy": "learner source events[:history_end_index]",
+        "weight_policy": "1 / source question tag count",
+        "trained_model": False,
+    }
+    for filename in ("concept_map.json", "vocabularies.json"):
+        copyfile(dataset_dir.joinpath(filename), output_dir.joinpath(filename))
+    save_json(output_dir.joinpath("manifest.json"), manifest)
 
-        # Move the finished export out before the temporary folder is removed.
-        working_dir.rename(output_dir)
     return manifest
 
 
-def main_prep_targets() -> None:
+def main() -> None:
     """Export model-independent dataset targets from an existing prepared dataset."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True)
@@ -246,4 +235,4 @@ def main_prep_targets() -> None:
 
 
 if __name__ == "__main__":
-    main_prep_targets()
+    main()

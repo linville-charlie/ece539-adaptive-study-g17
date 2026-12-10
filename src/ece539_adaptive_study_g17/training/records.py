@@ -18,7 +18,7 @@
 #
 # - Aniketh Kancherla
 #
-# This file header was last modified 30 Nov 2026.
+# This file header was last modified 9 Dec 2026.
 """Source events retain provenance that the app's single-learner schema omits."""
 
 import json
@@ -83,7 +83,6 @@ class TrainingEvent:
 
         times = (self.timestamp_ms, self.prediction_timestamp_ms, self.response_time_ms)
         for time_ms in times:
-            # bool is a subclass of int, so type(...) rejects True/False as times.
             if type(time_ms) is not int or time_ms < 0:
                 message = "event times must be nonnegative integer milliseconds"
                 raise ValueError(message)
@@ -100,20 +99,17 @@ def read_events(path: Path) -> Iterator[TrainingEvent]:
     with path.open(encoding="utf-8") as source:
         for line_number, line in enumerate(source, 1):
             try:
-                yield _decode_event(line)
+                data = json.loads(line)
+                if not isinstance(data, dict) or not isinstance(
+                    data.get("concept_ids"), list
+                ):
+                    message = "expected an event object with a concept_ids array"
+                    raise TypeError(message)  # noqa: TRY301
+                data["concept_ids"] = tuple(data["concept_ids"])
+                yield TrainingEvent(**data)
             except (TypeError, ValueError) as error:
                 message = f"{path}:{line_number}: {error}"
                 raise ValueError(message) from error
-
-
-def _decode_event(line: str) -> TrainingEvent:
-    """Decode a single JSON object before attaching file and line context."""
-    data = json.loads(line)
-    if not isinstance(data, dict) or not isinstance(data.get("concept_ids"), list):
-        message = "expected an event object with a concept_ids array"
-        raise TypeError(message)
-    data["concept_ids"] = tuple(data["concept_ids"])
-    return TrainingEvent(**data)
 
 
 def read_json(path: Path) -> dict:

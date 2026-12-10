@@ -19,7 +19,7 @@
 # - Quentin Schultz
 # - Aniketh Kancherla
 #
-# This file header was last modified 6 Dec 2026.
+# This file header was last modified 9 Dec 2026.
 """Choose the database concept with the highest predicted error probability."""
 
 import math
@@ -46,8 +46,11 @@ def _now_ms() -> int:
 
 
 def _features(summary: ConceptEvaluationData) -> dict[str, float]:
-    """Use the training adapter's six-value order and scaling, excluding IDs."""
-    return {name: getattr(summary, name) for name in FEATURE_NAMES}
+    """Copy the six numeric fields; the existing LSTM adapter scales them later."""
+    features = {}
+    for name in FEATURE_NAMES:
+        features[name] = getattr(summary, name)
+    return features
 
 
 @dataclass
@@ -99,12 +102,14 @@ class ConceptSelector:
         model.eval()
         self._vocabulary = checkpoint["concept_vocab"]
         embedding_count = checkpoint["model_config"]["concept_count"]
-        if any(
-            not isinstance(index, int) or not 0 < index < embedding_count
-            for index in self._vocabulary.values()
-        ):
-            message = "Checkpoint vocabulary contains an invalid embedding ID."
-            raise ValueError(message)
+        for embedding_id in self._vocabulary.values():
+            if (
+                not isinstance(embedding_id, int)
+                or embedding_id <= 0
+                or embedding_id >= embedding_count
+            ):
+                message = "Checkpoint vocabulary contains an invalid embedding ID."
+                raise ValueError(message)
         self._predictor = LSTMPredictor(model, max_length=max_length)
         self._history_length = max_length - 1
         self._database = database_controller
@@ -124,19 +129,18 @@ class ConceptSelector:
         that presentation, just like prepare_targets. Never compute a past row
         from today's final accuracy or include its own correctness in its inputs.
         """
-        attempts = [
-            attempt
-            for attempt in self._database.get_attempt_history()
-            if attempt.timestamp_ms < now_ms
-        ]
-        states: dict[int, Concept] = {}
+        attempts = []
+        for attempt in self._database.get_attempt_history():
+            if attempt.timestamp_ms < now_ms:
+                attempts.append(attempt)
+        concept_histories = {}
         history_by_id = {}
         available_index = 0
-        # Replay all answers for correct totals, but only build the rows the
-        # model will consume. This avoids rebuilding a growing lifetime sequence.
-        recent_attempts = (
-            attempts[-self._history_length :] if self._history_length else []
-        )
+
+        recent_attempts = []
+        if self._history_length > 0:
+            start_index = max(0, len(attempts) - self._history_length)
+            recent_attempts = attempts[start_index:]
         presentations = sorted(
             recent_attempts,
             key=lambda attempt: attempt.timestamp_ms - attempt.response_time_ms,
@@ -147,23 +151,30 @@ class ConceptSelector:
                 available_index < len(attempts)
                 and attempts[available_index].timestamp_ms < presentation_ms
             ):
-                self._add_attempt(states, attempts[available_index])
+                self._add_attempt(concept_histories, attempts[available_index])
                 available_index += 1
-            state = states.setdefault(target.concept_id, Concept(id=target.concept_id))
+            if target.concept_id not in concept_histories:
+                concept_histories[target.concept_id] = Concept(id=target.concept_id)
+            state = concept_histories[target.concept_id]
             history_by_id[target.id] = HistoryStep(
                 features=_features(state.get_evaluation_data()),
                 concept_ids=(self._embedding_id(target.concept_id),),
                 timestamp_ms=target.timestamp_ms,
             )
-        # Current candidates can use every answer completed before selection time.
+
         for attempt in attempts[available_index:]:
-            self._add_attempt(states, attempt)
-        return [history_by_id[attempt.id] for attempt in recent_attempts], states
+            self._add_attempt(concept_histories, attempt)
+        history = []
+        for attempt in recent_attempts:
+            history.append(history_by_id[attempt.id])
+        return history, concept_histories
 
     @staticmethod
-    def _add_attempt(states: dict[int, Concept], attempt: Attempt) -> None:
+    def _add_attempt(concept_histories: dict[int, Concept], attempt: Attempt) -> None:
         """Update a transient replay state; never mutate database-owned objects."""
-        state = states.setdefault(attempt.concept_id, Concept(id=attempt.concept_id))
+        if attempt.concept_id not in concept_histories:
+            concept_histories[attempt.concept_id] = Concept(id=attempt.concept_id)
+        state = concept_histories[attempt.concept_id]
         state.attempts.append(
             Attempt(
                 timestamp_ms=attempt.timestamp_ms,
@@ -183,23 +194,36 @@ class ConceptSelector:
             message = "No candidate concepts are available."
             raise ValueError(message)
         now_ms = self._clock_ms()
-        history, states = self._history(now_ms)
-        scores = []
+        history, concept_histories = self._history(now_ms)
+        best_concept_id = None
+        best_probability = -1.0
+        fewest_attempts = 0
         for candidate in concept_eval_data:
-            state = states.setdefault(
-                candidate.concept_id, Concept(id=candidate.concept_id)
-            )
-            summary = state.get_evaluation_data()
-            probability = self._predictor.predict_error(
-                _PredictionRequest(
-                    history=history,
-                    concept_id=self._embedding_id(candidate.concept_id),
-                    features=_features(summary),
-                    prediction_timestamp_ms=now_ms,
+            if candidate.concept_id not in concept_histories:
+                concept_histories[candidate.concept_id] = Concept(
+                    id=candidate.concept_id
                 )
+            state = concept_histories[candidate.concept_id]
+            summary = state.get_evaluation_data()
+            request = _PredictionRequest(
+                history,
+                self._embedding_id(candidate.concept_id),
+                _features(summary),
+                now_ms,
             )
+            probability = self._predictor.predict_error(request)
             if not math.isfinite(probability):
                 message = "The concept model returned an invalid probability."
                 raise ValueError(message)
-            scores.append((probability, -summary.attempt_count, -candidate.concept_id))
-        return -max(scores)[2]
+            choose_candidate = best_concept_id is None or probability > best_probability
+            if probability == best_probability:
+                fewer_attempts = summary.attempt_count < fewest_attempts
+                same_attempts = summary.attempt_count == fewest_attempts
+                smaller_id = candidate.concept_id < best_concept_id
+                if fewer_attempts or (same_attempts and smaller_id):
+                    choose_candidate = True
+            if choose_candidate:
+                best_concept_id = candidate.concept_id
+                best_probability = probability
+                fewest_attempts = summary.attempt_count
+        return best_concept_id

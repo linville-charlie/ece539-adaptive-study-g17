@@ -20,7 +20,7 @@
 # - Aniketh Kancherla
 # - Charlie Linville
 #
-# This file header was last modified 6 Dec 2026.
+# This file header was last modified 9 Dec 2026.
 """Adaptive Study.
 
 A project for UW-Madison's CS 539 _Intro to Artificial Neural Networks_ class.
@@ -36,10 +36,10 @@ from ece539_adaptive_study_g17.questions.qwen_generator import (
 )
 
 
-def main() -> None:  # noqa: PLR0915 -- Keep startup and cleanup in one place.
+def main() -> None:  # noqa: PLR0915
     """Run the program."""
-    # ruff: noqa: PLC0415 -- Keep offline dataset commands independent of the GUI.
-    # Import the desktop application only when launching it. Dataset tools are headless.
+    # ruff: noqa: PLC0415
+
     import os
     from pathlib import Path
 
@@ -59,25 +59,21 @@ def main() -> None:  # noqa: PLR0915 -- Keep startup and cleanup in one place.
     )
     from ece539_adaptive_study_g17.ui.ui_app import UIApp
 
-    db_file = (
-        platformdirs.user_data_path("Adaptive Study", "ECE/CS/MS 359 Group 17")
-        / "adaptive_study_data.db"
+    data_directory = platformdirs.user_data_path(
+        "Adaptive Study", "ECE/CS/MS 359 Group 17"
     )
+    db_file = data_directory.joinpath("adaptive_study_data.db")
     if not db_file.exists():
         db_file.parent.mkdir(parents=True, exist_ok=True)
 
-    # Prefer an explicitly configured model, then the user's local checkpoint.
-    # A source checkout includes Charlie's existing seven-input checkpoint.
     configured_model = os.getenv("ECE539_MODEL_PATH")
     concept_selector_file = db_file.parent.joinpath("local_selector.pth")
     if configured_model:
         concept_selector_file = Path(configured_model).expanduser()
     elif not concept_selector_file.exists():
-        concept_selector_file = (
-            Path(__file__)
-            .resolve()
-            .parents[2]
-            .joinpath("models", "lstm-ednet-5000-5epochs.pt")
+        project_directory = Path(__file__).resolve().parents[2]
+        concept_selector_file = project_directory.joinpath(
+            "models", "lstm-ednet-5000-5epochs.pt"
         )
 
     engine = create_engine("sqlite:///" + str(db_file))
@@ -96,9 +92,7 @@ def main() -> None:  # noqa: PLR0915 -- Keep startup and cleanup in one place.
     cloud_model = os.getenv("OLLAMA_CLOUD_MODEL")
     if cloud_model:
         language_model = QwenQuestionGenerator(
-            host=CLOUD_HOST,
-            model=cloud_model,
-            api_key=os.getenv("OLLAMA_API_KEY"),
+            host=CLOUD_HOST, model=cloud_model, api_key=os.getenv("OLLAMA_API_KEY")
         )
     else:
         language_model = QwenQuestionGenerator(model="ministral-3:latest")
@@ -113,7 +107,9 @@ def main() -> None:  # noqa: PLR0915 -- Keep startup and cleanup in one place.
             return
         except QwenNotInstalledError as error:
             print(f"Qwen not found. Please run `ollama pull {error.model}`.")
-            print("Available models:\n", *(f"- {model}\n" for model in error.available))
+            print("Available models:")
+            for model_name in error.available:
+                print(f"- {model_name}")
             return
         except (OSError, ValueError, RuntimeError) as error:
             print(f"Unable to start the language model: {error}")

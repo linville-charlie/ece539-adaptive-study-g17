@@ -16,10 +16,11 @@
 #
 # Authors of this file:
 #
+# - Aniketh Kancherla
 # - Quentin Schultz
 # - Ella Wulf
 #
-# This file header was last modified 3 Dec 2026.
+# This file header was last modified 9 Dec 2026.
 """Management of the questioning system.
 
 The controller runs one ask-answer-update loop:
@@ -57,6 +58,9 @@ def _usable_text(fact: Fact) -> bool:
         and fact.value_str is not None
         and fact.value_str.strip(BLANK_CHARACTERS) != ""
     )
+
+
+MIN_TEXT_FACTS = 2
 
 
 def _now_ms() -> int:
@@ -109,9 +113,9 @@ class QuestionController:
         self._language_model = language_model or QwenQuestionGenerator()
         self._clock_ms = clock_ms
         self._rng = rng or random.Random()
-        self._current: Question | None = None
+        self._current = None
         self._asked_at_ms = 0
-        self._first_submission_ms: int | None = None
+        self._first_submission_ms = None
 
     def select_next_question(self) -> Question:
         """Select the next question the user should see.
@@ -127,12 +131,19 @@ class QuestionController:
         while candidates:
             concept_id = self._selector.select_concept(candidates)
             concept = self._database.get_concept_by_id(concept_id)
-            facts = [fact for fact in concept.facts if _usable_text(fact)]
-            if len(facts) >= 2:  # noqa: PLR2004
+            facts = []
+            for fact in concept.facts:
+                if _usable_text(fact):
+                    facts.append(fact)
+            if len(facts) >= MIN_TEXT_FACTS:
                 answer_fact = self._rng.choice(facts)
+                context_facts = []
+                for fact in facts:
+                    if fact is not answer_fact:
+                        context_facts.append(fact)
                 question = Question(
                     concept=concept,
-                    context_facts=[fact for fact in facts if fact is not answer_fact],
+                    context_facts=context_facts,
                     answer_fact=answer_fact,
                     type=ShortAnswerQuestion(),
                 )
@@ -140,8 +151,11 @@ class QuestionController:
                 self._first_submission_ms = None
                 self._asked_at_ms = self._clock_ms()
                 return question
-            candidates = [c for c in candidates if c.concept_id != concept_id]
-        # msg = "No concept has at least two text facts to build a question from."
+            remaining_candidates = []
+            for candidate in candidates:
+                if candidate.concept_id != concept_id:
+                    remaining_candidates.append(candidate)
+            candidates = remaining_candidates
         raise NoValidConceptsError()
 
     def get_question_text(self, question: Question) -> str:
@@ -163,9 +177,9 @@ class QuestionController:
         question = answer.question()
 
         if question is not self._current:
-            raise ValueError("This question is no longer awaiting an answer.")
+            message = "This question is no longer awaiting an answer."
+            raise ValueError(message)
 
-        # Capture when the learner first submitted, before any grading delay.
         if self._first_submission_ms is None:
             self._first_submission_ms = self._clock_ms()
 
@@ -175,7 +189,6 @@ class QuestionController:
         try:
             result = self._language_model.evaluate_question_answer(answer)
         except ValueError as error:
-            # Keep the question and original timing available for another try.
             raise LanguageModelError() from error
 
         self._database.add_attempt(
@@ -185,7 +198,6 @@ class QuestionController:
             was_correct=result.is_correct,
         )
 
-        # Clear only after grading and saving both succeed.
         self._current = None
         self._first_submission_ms = None
         return result
