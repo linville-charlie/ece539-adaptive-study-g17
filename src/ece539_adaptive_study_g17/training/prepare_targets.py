@@ -232,7 +232,7 @@ def prepare_targets(dataset_dir: Path, output_dir: Path) -> dict[str, object]:
     return manifest
 
 
-def main() -> None:
+def main_prep_targets() -> None:
     """Export model-independent dataset targets from an existing prepared dataset."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-dir", type=Path, required=True)
@@ -246,4 +246,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main_prep_targets()

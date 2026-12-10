@@ -399,7 +399,7 @@ def prepare_dataset(
     return manifest
 
 
-def main() -> None:
+def main_prep_ednet() -> None:
     """Run the offline CLI; validation/I/O failures produce a nonzero exit status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kt1-dir", type=Path, required=True)
@@ -419,4 +419,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main_prep_ednet()

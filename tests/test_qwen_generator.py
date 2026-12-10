@@ -40,7 +40,10 @@ from ece539_adaptive_study_g17.questions.question import (
     QuestionType,
     ShortAnswerQuestion,
 )
-from ece539_adaptive_study_g17.questions.qwen_generator import QwenQuestionGenerator
+from ece539_adaptive_study_g17.questions.qwen_generator import (
+    CLOUD_HOST,
+    QwenQuestionGenerator,
+)
 
 
 def question(
@@ -158,7 +161,7 @@ def test_rejects_unclear_grading_reply() -> None:
 
 def test_chat_request_uses_local_model(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_urlopen(request: Request, timeout: int) -> io.BytesIO:
-        assert request.full_url == "http://127.0.0.1:8080/v1/chat/completions"
+        assert request.full_url == "http://127.0.0.1:11434/v1/chat/completions"
         assert isinstance(request.data, bytes)
         assert json.loads(request.data)["model"] == "qwen3:8b-q4_K_M"
         expected_timeout = 90
@@ -171,3 +174,118 @@ def test_chat_request_uses_local_model(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(qwen_generator, "urlopen", fake_urlopen)
     assert QwenQuestionGenerator()._complete("test") == "What process is this?"
+
+
+def test_chat_request_uses_ollama_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
+    generator = QwenQuestionGenerator(
+        host=CLOUD_HOST, model="kimi-k2.6:cloud", api_key="test-key"
+    )
+
+    def fake_urlopen(request: Request, timeout: int) -> io.BytesIO:
+        assert request.full_url == "https://ollama.com/v1/chat/completions"
+        assert request.get_header("Authorization") == "Bearer test-key"
+        assert isinstance(request.data, bytes)
+        payload = json.loads(request.data)
+        assert payload["model"] == "kimi-k2.6"
+        assert payload["reasoning_effort"] == "none"
+        return io.BytesIO(b'{"choices": [{"message": {"content": "Question?"}}]}')
+
+    monkeypatch.setattr(qwen_generator, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        qwen_generator.subprocess,
+        "Popen",
+        lambda *args, **kwargs: pytest.fail("Started a local Ollama server"),
+    )
+    generator.start()
+    assert generator._complete("test") == "Question?"
+    generator.stop()
+
+
+def test_cloud_prompt_does_not_use_qwen_instruction() -> None:
+    generator = QwenQuestionGenerator(
+        host=CLOUD_HOST, model="kimi-k2.6:cloud", api_key="test-key"
+    )
+    prompts = []
+
+    def complete(prompt: str) -> str:
+        prompts.append(prompt)
+        return "What process converts light energy to chemical energy in plants?"
+
+    generator._complete = complete
+    generator.get_question_text(question())
+    assert not prompts[0].startswith("/no_think")
+
+
+def test_ollama_cloud_requires_api_key() -> None:
+    generator = QwenQuestionGenerator(host=CLOUD_HOST, model="cloud-model")
+    with pytest.raises(RuntimeError, match="OLLAMA_API_KEY"):
+        generator.start()
+
+
+def test_reuses_existing_ollama_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    generator = QwenQuestionGenerator()
+    monkeypatch.setattr(generator, "_server_ready", lambda: True)
+    monkeypatch.setattr(
+        qwen_generator.subprocess,
+        "Popen",
+        lambda *args, **kwargs: pytest.fail("Started another Ollama server"),
+    )
+    monkeypatch.setattr(
+        qwen_generator,
+        "urlopen",
+        lambda *args, **kwargs: io.BytesIO(
+            b'{"models": [{"name": "qwen3:8b-q4_K_M"}]}'
+        ),
+    )
+    generator.start()
+    generator.stop()
+
+
+def test_stops_ollama_server_it_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    generator = QwenQuestionGenerator()
+    ready = iter([False, True, True])
+    stopped = []
+    server = SimpleNamespace(
+        poll=lambda: None,
+        terminate=lambda: stopped.append(True),
+        wait=lambda timeout=None: 0,
+    )
+    monkeypatch.setattr(generator, "_server_ready", lambda: next(ready))
+    monkeypatch.setattr(qwen_generator.shutil, "which", lambda name: "/usr/bin/ollama")
+    monkeypatch.setattr(
+        qwen_generator.subprocess, "Popen", lambda *args, **kwargs: server
+    )
+    monkeypatch.setattr(
+        qwen_generator,
+        "urlopen",
+        lambda *args, **kwargs: io.BytesIO(
+            b'{"models": [{"name": "qwen3:8b-q4_K_M"}]}'
+        ),
+    )
+    generator.start()
+    generator.stop()
+    assert stopped == [True]
+
+
+def test_missing_model_stops_new_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    generator = QwenQuestionGenerator()
+    ready = iter([False, True, True])
+    stopped = []
+    server = SimpleNamespace(
+        poll=lambda: None,
+        terminate=lambda: stopped.append(True),
+        wait=lambda timeout=None: 0,
+    )
+    monkeypatch.setattr(generator, "_server_ready", lambda: next(ready))
+    monkeypatch.setattr(qwen_generator.shutil, "which", lambda name: "/usr/bin/ollama")
+    monkeypatch.setattr(
+        qwen_generator.subprocess, "Popen", lambda *args, **kwargs: server
+    )
+    monkeypatch.setattr(
+        qwen_generator,
+        "urlopen",
+        lambda *args, **kwargs: io.BytesIO(b'{"models": []}'),
+    )
+    with pytest.raises(RuntimeError, match="ollama pull qwen3:8b-q4_K_M"):
+        generator.start()
+    assert stopped == [True]

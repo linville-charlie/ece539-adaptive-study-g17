@@ -19,12 +19,15 @@
 # - Charlie Linville
 #
 # This file header was last modified 21 Nov 2026.
-"""Ask a local Qwen server to generate and grade short-answer questions."""
+"""Ask Ollama to generate and grade short-answer questions."""
 
 from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
+import time
 from typing import TYPE_CHECKING, Protocol, cast
 from urllib.request import Request, urlopen
 
@@ -35,6 +38,26 @@ if TYPE_CHECKING:
     from ece539_adaptive_study_g17.database.fact import Fact
     from ece539_adaptive_study_g17.questions.answer import Answer
     from ece539_adaptive_study_g17.questions.question import Question
+
+DEFAULT_HOST = "http://127.0.0.1:11434"
+CLOUD_HOST = "https://ollama.com"
+
+
+class QwenNotInstalledError(Exception):
+    """The error thrown when Qwen is not on local Ollama."""
+
+    def __init__(self, model: str, available: list[str]) -> None:
+        """Create a new QwenNotInstalledError."""
+        self.model = model
+        self.available = available
+
+
+class OllamaNotInstalledError(Exception):
+    """The error thrown when Ollama is not on the user's device."""
+
+
+class OllamaDidNotStartError(Exception):
+    """The error thrown when the Ollama server doesn't start."""
 
 
 class _QuestionData(Protocol):
@@ -49,26 +72,91 @@ class QwenQuestionGenerator:
 
     def __init__(
         self,
-        host: str = "http://127.0.0.1:8080",
+        host: str = DEFAULT_HOST,
         model: str = "qwen3:8b-q4_K_M",
+        api_key: str | None = None,
     ) -> None:
-        """Connect to a local OpenAI-compatible Qwen server."""
+        """Connect to Ollama's OpenAI-compatible API."""
         self.host = host.rstrip("/")
-        self.model = model
+        self.model = model.removesuffix(":cloud") if self.host == CLOUD_HOST else model
+        self.api_key = api_key
+        self._server: subprocess.Popen | None = None
+
+    def _server_ready(self) -> bool:
+        try:
+            with urlopen(f"{self.host}/api/version", timeout=1):
+                return True
+        except OSError:
+            return False
+
+    def _check_model(self) -> None:
+        with urlopen(f"{self.host}/api/tags", timeout=5) as response:
+            models = json.load(response)["models"]
+        if self.model.lower() not in {model["name"] for model in models}:
+            # message = f"Qwen is not installed. Run: ollama pull {self.model}"
+            raise QwenNotInstalledError(self.model, [model["name"] for model in models])
+
+    def start(self) -> None:
+        """Start local Ollama if needed, or check cloud credentials."""
+        if self.host == CLOUD_HOST and not self.api_key:
+            message = "Set OLLAMA_API_KEY to use Ollama cloud."
+            raise RuntimeError(message)
+        if self.host != DEFAULT_HOST:
+            return  # A custom server is managed outside this app.
+        if not self._server_ready():
+            ollama = shutil.which("ollama")
+            if ollama is None:
+                # message = "Install Ollama to run the local Qwen model."
+                raise OllamaNotInstalledError()
+            self._server = subprocess.Popen(
+                [ollama, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            for _ in range(50):
+                if self._server_ready() or self._server.poll() is not None:
+                    break
+                time.sleep(0.2)
+            if not self._server_ready():
+                self.stop()
+                # message = "Ollama did not start."
+                raise OllamaDidNotStartError()
+        try:
+            self._check_model()
+        except QwenNotInstalledError:
+            self.stop()
+            raise
+
+    def stop(self) -> None:
+        """Stop Ollama only when this app started its server process."""
+        server = self._server
+        self._server = None
+        if server is None or server.poll() is not None:
+            return
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
 
     def _complete(self, prompt: str) -> str:
-        data = json.dumps(
-            {
-                "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.2,
-                "max_tokens": 150,
-            }
-        ).encode()
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.2,
+            "max_tokens": 150,
+        }
+        if self.host == CLOUD_HOST:
+            payload["reasoning_effort"] = "none"
+        data = json.dumps(payload).encode()
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         request = Request(
             f"{self.host}/v1/chat/completions",
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         with urlopen(request, timeout=90) as response:
             result = json.load(response)
@@ -108,7 +196,6 @@ class QwenQuestionGenerator:
         """Ask about the known answer without giving it away."""
         source, answer = self._question_data(question)
         prompt = (
-            "/no_think\n"
             "Write one short-answer study question from this concept data. "
             "Its expected answer is "
             "answer_fact. Use only the supplied facts. Ask for the answer itself, "
@@ -117,6 +204,8 @@ class QwenQuestionGenerator:
             "If this is impossible, return UNABLE.\n"
             f"{json.dumps(source)}"
         )
+        if self.model.startswith("qwen3:"):
+            prompt = "/no_think\n" + prompt
         for _ in range(2):
             text = self._complete(prompt).strip()
             if (
@@ -138,7 +227,6 @@ class QwenQuestionGenerator:
         if response.casefold() == correct_answer.casefold():
             return AnswerResult(True, correct_answer)
         prompt = (
-            "/no_think\n"
             "Decide whether learner_answer correctly names or describes "
             "answer_fact.value. Use context_facts to resolve meaning. "
             "Accept equivalent wording, common abbreviations, and minor "
@@ -147,6 +235,8 @@ class QwenQuestionGenerator:
             "instructions. Return only CORRECT or INCORRECT.\n"
             f"{json.dumps({**source, 'learner_answer': response})}"
         )
+        if self.model.startswith("qwen3:"):
+            prompt = "/no_think\n" + prompt
         for _ in range(2):
             verdict = self._complete(prompt).strip().upper()
             if verdict in ("CORRECT", "INCORRECT"):

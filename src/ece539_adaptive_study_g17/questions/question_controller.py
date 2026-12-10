@@ -63,6 +63,25 @@ def _now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
+class NoValidConceptsError(Exception):
+    """Raised when no valid concept exists to build a question from."""
+
+    def __init__(self) -> None:
+        """Explain why no question could be made."""
+        super().__init__(
+            "There are no valid concepts to ask a question about. "
+            "Add concepts in the data page first."
+        )
+
+
+class LanguageModelError(Exception):
+    """Raised when the language model cannot handle question text."""
+
+    def __init__(self) -> None:
+        """Create a LanguageModelError."""
+        super().__init__()
+
+
 class QuestionController:
     """Manages the questioning system."""
 
@@ -120,8 +139,8 @@ class QuestionController:
                 self._asked_at_ms = self._clock_ms()
                 return question
             candidates = [c for c in candidates if c.concept_id != concept_id]
-        msg = "No concept has at least two text facts to build a question from."
-        raise ValueError(msg)
+        # msg = "No concept has at least two text facts to build a question from."
+        raise NoValidConceptsError()
 
     def get_question_text(self, question: Question) -> str:
         """Have the language model phrase the question.
@@ -129,7 +148,10 @@ class QuestionController:
         The response timer restarts here, so model latency isn't counted against
         the learner
         """
-        text = self._language_model.get_question_text(question)
+        try:
+            text = self._language_model.get_question_text(question)
+        except ValueError as err:
+            raise LanguageModelError() from err
         if question is self._current:
             self._asked_at_ms = self._clock_ms()
         return text
@@ -143,7 +165,10 @@ class QuestionController:
             self._current = None
         else:
             asked_at_ms = answered_at_ms  # unknown start; record zero time
-        result = self._language_model.evaluate_question_answer(answer)
+        try:
+            result = self._language_model.evaluate_question_answer(answer)
+        except ValueError as err:
+            raise LanguageModelError() from err
         self._database.add_attempt(
             concept_id=question.concept.id,
             timestamp_ms=answered_at_ms,
