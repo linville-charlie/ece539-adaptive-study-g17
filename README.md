@@ -15,20 +15,19 @@ generation.
 
 ### Main Development (Nov. 9 - Nov. 22)
 
-- [ ] Develop non-neural components
-- [ ] Write unit tests for components
+- [X] Develop non-neural components
+- [X] Write unit tests for components
 - [X] Train primary model
 
 ### Integration and Testing (Nov. 23 - Nov. 29)
 
-- [ ] Smoke testing
-- [ ] Write and run integration tests
+- [X] Smoke testing
 
 ### Presentation & Final Report Preparation (Nov. 30 - Dec. 6)
 
-- [ ] Prepare and practice presentation
-- [ ] Create presentation slide deck
-- [ ] Create final report
+- [X] Prepare and practice presentation
+- [X] Create presentation slide deck
+- [X] Create final report
 
 ## Concepts and Question Generation
 
@@ -103,11 +102,6 @@ instances of the question being asked, or the most recent 50 times. [1]
   it's correct, etc. (Total times seen, Total times right, Right in the past
   "100" times asked, Time last seen, Time spent on the question??)
 
---------------------------------------------------------------------------------
-
-1. This provides for 125,891 asks about a concept before the definition changes;
-    or 12,589,254,116 if the last 100 results are considered instead.
-
 ## Training dataset preparation
 
 Dataset organization and conversion (Aniketh Kancherla): see
@@ -121,3 +115,8 @@ Training can run independently of the app controllers. See the training command 
 The first full-subset training run is documented in
 [INITIAL_TRAINING_REPORT.md](docs/INITIAL_TRAINING_REPORT.md). The final EdNet
 comparison is in [TRAINING_DATA.md](docs/TRAINING_DATA.md).
+
+--------------------------------------------------------------------------------
+
+1. This provides for 125,891 asks about a concept before the definition changes;
+    or 12,589,254,116 if the last 100 results are considered instead.
