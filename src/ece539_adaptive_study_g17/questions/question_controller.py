@@ -111,6 +111,7 @@ class QuestionController:
         self._rng = rng or random.Random()
         self._current: Question | None = None
         self._asked_at_ms = 0
+        self._first_submission_ms: int | None = None
 
     def select_next_question(self) -> Question:
         """Select the next question the user should see.
@@ -136,6 +137,7 @@ class QuestionController:
                     type=ShortAnswerQuestion(),
                 )
                 self._current = question
+                self._first_submission_ms = None
                 self._asked_at_ms = self._clock_ms()
                 return question
             candidates = [c for c in candidates if c.concept_id != concept_id]
@@ -157,22 +159,33 @@ class QuestionController:
         return text
 
     def accept_question_answer(self, answer: Answer) -> AnswerResult:
-        """Grade the answer and store the attempt for the next prediction."""
+        """Grade and save once, preserving response time across retries."""
         question = answer.question()
-        answered_at_ms = self._clock_ms()
-        if question is self._current:
-            asked_at_ms = self._asked_at_ms
-            self._current = None
-        else:
-            asked_at_ms = answered_at_ms  # unknown start; record zero time
+
+        if question is not self._current:
+            raise ValueError("This question is no longer awaiting an answer.")
+
+        # Capture when the learner first submitted, before any grading delay.
+        if self._first_submission_ms is None:
+            self._first_submission_ms = self._clock_ms()
+
+        answered_at_ms = self._first_submission_ms
+        response_time_ms = max(0, answered_at_ms - self._asked_at_ms)
+
         try:
             result = self._language_model.evaluate_question_answer(answer)
-        except ValueError as err:
-            raise LanguageModelError() from err
+        except ValueError as error:
+            # Keep the question and original timing available for another try.
+            raise LanguageModelError() from error
+
         self._database.add_attempt(
             concept_id=question.concept.id,
             timestamp_ms=answered_at_ms,
-            response_time_ms=max(0, answered_at_ms - asked_at_ms),
+            response_time_ms=response_time_ms,
             was_correct=result.is_correct,
         )
+
+        # Clear only after grading and saving both succeed.
+        self._current = None
+        self._first_submission_ms = None
         return result

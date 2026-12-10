@@ -16,9 +16,10 @@
 #
 # Authors of this file:
 #
+# - Aniketh Kancherla
 # - Charlie Linville
 #
-# This file header was last modified 21 Nov 2026.
+# This file header was last modified 6 Dec 2026.
 """Ask Ollama to generate and grade short-answer questions."""
 
 from __future__ import annotations
@@ -43,13 +44,14 @@ DEFAULT_HOST = "http://127.0.0.1:11434"
 CLOUD_HOST = "https://ollama.com"
 
 
-class QwenNotInstalledError(Exception):
+class QwenNotInstalledError(RuntimeError):
     """The error thrown when Qwen is not on local Ollama."""
 
     def __init__(self, model: str, available: list[str]) -> None:
         """Create a new QwenNotInstalledError."""
         self.model = model
         self.available = available
+        super().__init__(f"Qwen is not installed. Run: ollama pull {model}")
 
 
 class OllamaNotInstalledError(Exception):
@@ -92,8 +94,7 @@ class QwenQuestionGenerator:
     def _check_model(self) -> None:
         with urlopen(f"{self.host}/api/tags", timeout=5) as response:
             models = json.load(response)["models"]
-        if self.model.lower() not in {model["name"] for model in models}:
-            # message = f"Qwen is not installed. Run: ollama pull {self.model}"
+        if self.model.casefold() not in {model["name"].casefold() for model in models}:
             raise QwenNotInstalledError(self.model, [model["name"] for model in models])
 
     def start(self) -> None:
